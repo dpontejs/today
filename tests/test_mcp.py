@@ -157,6 +157,9 @@ def test_mcp_lists_tools(client: TestClient):
         "update_project",
         "list_voice_samples",
         "add_voice_sample",
+        "upsert_track",
+        "list_tracks",
+        "get_track",
     }
 
 
@@ -401,3 +404,90 @@ def test_mcp_projects_gap_stats_and_voice_samples(client: TestClient):
     samples = call("list_voice_samples", {"kind": "linkedin_post", "limit": 1})["result"]
     assert [s["body"] for s in samples] == ["Segundo post"]
     assert error("add_voice_sample", {"kind": "linkedin_post", "body": "   "})
+
+
+# --- study tracks (feature 11) ----------------------------------------------------------------------
+
+
+def _cert(conn: sqlite3.Connection) -> int:
+    from today.studies import repo as sr
+
+    return sr.upsert_track(conn, NOW, key="CERT", name="Some Cert", kind="certification").id
+
+
+def test_create_items_with_track_id(conn: sqlite3.Connection):
+    tid = _cert(conn)
+    (created,) = mcp_server.create_items(conn, [draft("Study", "2026-11-11T09:00", track_id=tid)], NOW, TZ)[
+        "created"
+    ]
+    assert created["track_id"] == tid
+    assert get_item(conn, created["id"]).track_id == tid
+
+
+def test_create_items_with_unknown_track_id_fails(conn: sqlite3.Connection):
+    with pytest.raises(ValueError, match="track 999 not found"):
+        mcp_server.create_items(conn, [draft("Study", "2026-11-11T09:00", track_id=999)], NOW, TZ)
+    assert conn.execute("SELECT COUNT(*) FROM items").fetchone()[0] == 0
+
+
+def test_update_item_sets_and_clears_track(conn: sqlite3.Connection):
+    tid = _cert(conn)
+    (item,) = mcp_server.create_items(conn, [draft("Study", "2026-11-11T09:00")], NOW, TZ)["created"]
+    assert mcp_server.update_item(conn, item["id"], NOW, TZ, track_id=tid)["track_id"] == tid
+    assert (
+        mcp_server.update_item(conn, item["id"], NOW, TZ, title="Study more")["track_id"] == tid
+    )  # None keeps
+    assert mcp_server.update_item(conn, item["id"], NOW, TZ, track_id=0)["track_id"] is None
+    with pytest.raises(ValueError, match="track 999 not found"):
+        mcp_server.update_item(conn, item["id"], NOW, TZ, track_id=999)
+
+
+def test_list_items_rows_have_track_id(conn: sqlite3.Connection):
+    tid = _cert(conn)
+    mcp_server.create_items(conn, [draft("Study", "2026-11-10T15:00", track_id=tid)], NOW, TZ)
+    assert mcp_server.list_items(conn, NOW, TZ)["today"][0]["track_id"] == tid
+
+
+def test_upsert_rejects_duplicate_domain_codes(conn: sqlite3.Connection):
+    domains = [mcp_server.DomainIn(code="1", name="a"), mcp_server.DomainIn(code="1", name="b")]
+    with pytest.raises(ValueError, match="unique"):
+        mcp_server.upsert_track(conn, NOW, TZ, "CERT", "Some Cert", "certification", domains=domains)
+    assert mcp_server.list_tracks(conn, "all") == []
+
+
+def test_mcp_upsert_and_get_track(client: TestClient):
+    def call(name: str, arguments: dict):
+        result = rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    domains = [{"code": "1", "name": "Data", "weight": 28}, {"code": "2", "name": "Models", "weight": 24}]
+    track = call(
+        "upsert_track",
+        {
+            "key": "CERT",
+            "name": "Some Cert",
+            "kind": "certification",
+            "target_date": "2027-01-08",
+            "domains": domains,
+        },
+    )
+    again = call("upsert_track", {"key": "CERT", "name": "Some Cert", "kind": "certification"})
+    assert again["id"] == track["id"] and again["target_date"] == "2027-01-08"
+
+    item = call(
+        "create_items", {"items": [{"title": "Mock", "due_at": "2026-11-12T19:00", "track_id": track["id"]}]}
+    )
+    call("complete_item", {"id": item["created"][0]["id"]})
+    call("create_items", {"items": [{"title": "Lab", "due_at": "2026-11-13T19:00", "track_id": track["id"]}]})
+
+    detail = call("get_track", {"id": track["id"]})
+    assert (detail["done"], detail["total"]) == (1, 2)
+    assert [d["code"] for d in detail["domains"]] == ["1", "2"]
+    assert [i["title"] for i in detail["open_items"]] == ["Lab"]
+    assert [t["key"] for t in call("list_tracks", {})["result"]] == ["CERT"]
+    call("upsert_track", {"key": "CERT", "name": "Some Cert", "kind": "certification", "status": "done"})
+    assert call("list_tracks", {})["result"] == []
+    assert len(call("list_tracks", {"status": "all"})["result"]) == 1
+    error = rpc(client, "tools/call", {"name": "get_track", "arguments": {"id": 999}}).json()["result"]
+    assert error["isError"] is True

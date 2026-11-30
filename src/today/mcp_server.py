@@ -1,5 +1,5 @@
 """MCP server: items (list, create, edit, complete, reopen, delete), collected jobs and the profile they are
-analyzed against (ADR 0005, features 07 and 08).
+analyzed against, portfolio projects and study tracks (ADR 0005, features 07, 08, 10 and 11).
 
 The tool logic lives in plain functions over a connection (easy to test); `build_mcp` wraps them as MCP tools
 and `mount_mcp` serves them at `/mcp` behind a bearer token. Stateless HTTP with JSON responses: every call
@@ -30,6 +30,7 @@ from today.jobs import repo as jobs_repo
 from today.jobs.models import JobAnalysis
 from today.projects import repo as projects_repo
 from today.projects.gaps import GapStat, gap_stats
+from today.studies import repo as studies_repo
 
 MAX_DESCRIPTION = 2000
 MAX_JOBS = 100
@@ -52,6 +53,7 @@ class DraftIn(BaseModel):
         default=None,
         description="When to notify (ISO 8601, local if no offset). Omitted: once at due_at. []: never.",
     )
+    track_id: int | None = Field(default=None, description="Study track that owns the item (see list_tracks)")
 
 
 class ItemOut(BaseModel):
@@ -63,6 +65,7 @@ class ItemOut(BaseModel):
     source: str
     source_key: str | None
     reminders: list[str] = Field(description="Notification times, ISO 8601 in America/Fortaleza")
+    track_id: int | None = None
 
 
 class JobOut(BaseModel):
@@ -79,6 +82,29 @@ class JobOut(BaseModel):
     status: Literal["new", "analyzed", "dismissed", "interested", "applied"]
     score: int | None = Field(default=None, description="0-100 fit against the profile; None if not analyzed")
     analysis: JobAnalysis | None = None
+
+
+class DomainIn(BaseModel):
+    code: str = Field(min_length=1, max_length=8, description="e.g. '1'; errors and scores refer to it")
+    name: str = Field(min_length=1, max_length=200)
+    weight: float | None = Field(default=None, description="Share of the exam in percent, e.g. 28")
+
+
+class TrackOut(BaseModel):
+    id: int
+    key: str
+    name: str
+    kind: Literal["course", "certification", "book"]
+    status: Literal["active", "paused", "done", "dropped"]
+    target_date: str | None = Field(description="YYYY-MM-DD, e.g. the exam day")
+    url: str | None
+
+
+class TrackDetail(TrackOut):
+    domains: list[DomainIn]
+    done: int
+    total: int
+    open_items: list[ItemOut]
 
 
 class Profile(BaseModel):
@@ -123,7 +149,13 @@ def _out(conn: sqlite3.Connection, item: Item, tz: ZoneInfo) -> dict:
         "source": item.source,
         "source_key": item.source_key,
         "reminders": [r.astimezone(tz).isoformat() for r in list_reminders(conn, item.id)],
+        "track_id": item.track_id,
     }
+
+
+def _check_track(conn: sqlite3.Connection, track_id: int | None) -> None:
+    if track_id is not None and studies_repo.get_track(conn, track_id) is None:
+        raise ValueError(f"track {track_id} not found")
 
 
 # --- tool logic ------------------------------------------------------------------------------------
@@ -144,11 +176,13 @@ def list_items(conn: sqlite3.Connection, now: datetime, tz: ZoneInfo, days: int 
 def create_items(conn: sqlite3.Connection, drafts: list[DraftIn], now: datetime, tz: ZoneInfo) -> dict:
     if len(drafts) > MAX_BATCH:
         raise ValueError(f"send at most {MAX_BATCH} items per call")
+    for d in drafts:
+        _check_track(conn, d.track_id)
     created, skipped = [], []
     for d in drafts:
         due = _local(d.due_at, tz)
         data = ItemIn(title=d.title.strip(), due_at=due, notes=d.notes)
-        item = insert_item(conn, data, now, source=SOURCE, source_key=d.source_key)
+        item = insert_item(conn, data, now, source=SOURCE, source_key=d.source_key, track_id=d.track_id)
         if item is None:
             skipped.append(d.source_key)
             continue
@@ -182,11 +216,16 @@ def update_item(
     due_at: str | None = None,
     notes: str | None = None,
     reminders: list[str] | None = None,
+    track_id: int | None = None,
 ) -> dict:
-    """Change only what is given. `notes=""` clears the notes; `reminders` replaces the unsent ones."""
-    if title is None and due_at is None and notes is None and reminders is None:
-        raise ValueError("nothing to update: pass title, due_at, notes or reminders")
+    """Change only what is given. `notes=""` clears the notes; `reminders` replaces the unsent ones;
+    `track_id=0` takes the item out of its track."""
+    if title is None and due_at is None and notes is None and reminders is None and track_id is None:
+        raise ValueError("nothing to update: pass title, due_at, notes, reminders or track_id")
     changes: dict = {}
+    if track_id is not None:
+        _check_track(conn, track_id or None)
+        changes["track_id"] = track_id or None
     if title is not None:
         if not title.strip() or len(title.strip()) > 200:
             raise ValueError("title must have 1 to 200 characters")
@@ -209,6 +248,60 @@ def delete_item(conn: sqlite3.Connection, item_id: int) -> dict:
     if not delete_row(conn, item_id):
         raise ValueError(f"item {item_id} not found")
     return {"deleted": item_id}
+
+
+def _track_out(track: studies_repo.Track) -> dict:
+    return {f: getattr(track, f) for f in ("id", "key", "name", "kind", "status", "target_date", "url")}
+
+
+def upsert_track(
+    conn: sqlite3.Connection,
+    now: datetime,
+    tz: ZoneInfo,
+    key: str,
+    name: str,
+    kind: str,
+    target_date: str | None = None,
+    url: str | None = None,
+    status: str | None = None,
+    domains: list[DomainIn] | None = None,
+) -> dict:
+    if not key.strip() or not name.strip():
+        raise ValueError("key and name are required")
+    track = studies_repo.upsert_track(
+        conn,
+        now,
+        key=key.strip().upper(),
+        name=name.strip(),
+        kind=kind,
+        target_date=target_date,
+        url=url,
+        status=status,
+        domains=None if domains is None else [studies_repo.Domain(d.code, d.name, d.weight) for d in domains],
+    )
+    return _track_out(track)
+
+
+def list_tracks(conn: sqlite3.Connection, status: str = "active") -> list[dict]:
+    if status != "all" and status not in studies_repo.STATUSES:
+        raise ValueError(f"status must be all or one of {', '.join(studies_repo.STATUSES)}")
+    return [_track_out(t) for t in studies_repo.list_tracks(conn, None if status == "all" else status)]
+
+
+def get_track(conn: sqlite3.Connection, track_id: int, tz: ZoneInfo) -> dict:
+    track = studies_repo.get_track(conn, track_id)
+    if track is None:
+        raise ValueError(f"track {track_id} not found")
+    done, total = studies_repo.progress(conn, track_id) or (0, 0)
+    return {
+        **_track_out(track),
+        "domains": [asdict(d) for d in studies_repo.list_domains(conn, track_id)],
+        "done": done,
+        "total": total,
+        "open_items": [
+            _out(conn, i, tz) for i in studies_repo.track_items(conn, track_id) if i.status == "open"
+        ],
+    }
 
 
 def _job_out(job: jobs_repo.JobRow, tz: ZoneInfo, analysis: JobAnalysis | None = None) -> dict:
@@ -349,7 +442,9 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "(get_profile/set_profile): list_jobs(min_score=70) returns the strong ones, best first. "
             "Portfolio projects: list_projects/get_project/update_project; get_gap_stats tells which "
             "gaps repeat in the jobs the user cares about; list_voice_samples/add_voice_sample hold "
-            "texts the user approved, to write in their voice."
+            "texts the user approved, to write in their voice. "
+            "Study tracks (courses, certifications, books): upsert_track/list_tracks/get_track; every study "
+            "item belongs to a track, so pass track_id when creating items from a study plan."
         ),
     )
     state = app.state
@@ -392,7 +487,8 @@ def build_mcp(app: FastAPI) -> MCPServer:
         name="update_item",
         description=(
             "Edit an item: pass only what changes. Times are ISO 8601 (local if no offset). notes='' clears "
-            "the notes. reminders replaces the reminders not sent yet."
+            "the notes. reminders replaces the reminders not sent yet. track_id assigns the item to a study "
+            "track; track_id=0 takes it out."
         ),
     )
     def update_item_tool(
@@ -401,9 +497,12 @@ def build_mcp(app: FastAPI) -> MCPServer:
         due_at: str | None = None,
         notes: str | None = None,
         reminders: list[str] | None = None,
+        track_id: int | None = None,
     ) -> ItemOut:
         return ItemOut(
-            **guarded(update_item, state.conn, id, state.clock(), tz(), title, due_at, notes, reminders)
+            **guarded(
+                update_item, state.conn, id, state.clock(), tz(), title, due_at, notes, reminders, track_id
+            )
         )
 
     @server.tool(name="delete_item", description="Delete an item and its reminders. Cannot be undone.")
@@ -494,6 +593,53 @@ def build_mcp(app: FastAPI) -> MCPServer:
     )
     def add_voice_sample_tool(kind: str, body: str) -> VoiceSampleOut:
         return VoiceSampleOut(**guarded(add_voice_sample, state.conn, kind, body, state.clock()))
+
+    @server.tool(
+        name="upsert_track",
+        description=(
+            "Create or update a study track by its short key (e.g. 'MC'). kind: course, certification or "
+            "book. On an existing track an omitted field keeps its value; '' clears target_date/url; "
+            "domains (certifications) replaces the list, [] clears it. status: active, paused, done, dropped."
+        ),
+    )
+    def upsert_track_tool(
+        key: str,
+        name: str,
+        kind: str,
+        target_date: str | None = None,
+        url: str | None = None,
+        status: str | None = None,
+        domains: list[DomainIn] | None = None,
+    ) -> TrackOut:
+        return TrackOut(
+            **guarded(
+                upsert_track,
+                state.conn,
+                state.clock(),
+                tz(),
+                key,
+                name,
+                kind,
+                target_date,
+                url,
+                status,
+                domains,
+            )
+        )
+
+    @server.tool(
+        name="list_tracks",
+        description="Study tracks with the given status (default active; 'all' for every track).",
+    )
+    def list_tracks_tool(status: str = "active") -> list[TrackOut]:
+        return [TrackOut(**t) for t in guarded(list_tracks, state.conn, status)]
+
+    @server.tool(
+        name="get_track",
+        description="One study track with its domains, progress (done/total items) and open items.",
+    )
+    def get_track_tool(id: int) -> TrackDetail:
+        return TrackDetail(**guarded(get_track, state.conn, id, tz()))
 
     return server
 
