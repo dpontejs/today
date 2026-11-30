@@ -40,6 +40,76 @@
   <h3 class="section-head"><span>{{ t("study_domains") }}</span><span>{{ detail.domains | length }}</span></h3>
   <ul class="job-list">{% for d in detail.domains %}<li>{{ d.code }}. {{ d.name }}{% if d.weight is not none %} · {{ d.weight | round | int }}%{% endif %}</li>{% endfor %}</ul>
   {% endif %}
+  {% if s.kind == "certification" %}
+  {% set dn = detail.domain_names %}
+  <h3 class="section-head"><span>{{ t("study_attempts") }}</span><span>{{ detail.attempts | length }}</span></h3>
+  {% for a in detail.attempts %}
+  <div class="study-attempt">
+    <p class="study-attempt-head"><span class="study-when">{{ a.taken_at }}</span> {{ a.source }} · <span class="study-count">{{ a.correct }}/{{ a.total }}</span> <strong>{{ (100 * a.correct / a.total) | round | int }}%</strong>{% if a.scaled %} · {{ a.scaled }}{% endif %}</p>
+    {% for code, pair in a.by_domain | dictsort %}{% set pct = (100 * pair[0] / pair[1]) | round | int %}
+    <p class="study-progress study-domain"><span class="study-domain-code">{{ t("study_domain_short", code=code) }}</span><span class="study-bar" role="img" aria-label="{{ dn.get(code, code) }}: {{ pct }}%"><span style="width: {{ pct }}%"></span></span><span class="study-count">{{ pct }}%</span></p>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  {% if not detail.attempts %}<p class="empty">{{ t("study_no_attempts") }}</p>{% endif %}
+  <details class="study-form"{% if attempt_error %} open{% endif %}>
+    <summary class="link-button">{{ t("study_add_attempt") }}</summary>
+    <form class="note-new" method="post" action="/studies/{{ s.id }}/attempts" novalidate>
+      <input name="source" type="text" maxlength="120" placeholder="{{ t('study_attempt_source') }}" aria-label="{{ t('study_attempt_source') }}" value="{{ attempt_draft.source or '' }}">
+      <div class="study-new-row">
+        <input name="taken_at" type="date" aria-label="{{ t('study_attempt_date') }}" value="{{ attempt_draft.taken_at or '' }}">
+        <input name="correct" type="number" min="0" inputmode="numeric" placeholder="{{ t('study_correct') }}" aria-label="{{ t('study_correct') }}" value="{{ attempt_draft.correct or '' }}">
+        <input name="total" type="number" min="1" inputmode="numeric" placeholder="{{ t('study_total') }}" aria-label="{{ t('study_total') }}" value="{{ attempt_draft.total or '' }}">
+      </div>
+      <div class="study-new-row">
+        {% for d in detail.domains %}<input name="d_{{ d.code }}" type="text" placeholder="{{ t('study_domain_short', code=d.code) }} 3/5" aria-label="{{ d.name }}" value="{{ attempt_draft.get('d_' ~ d.code, '') }}">{% endfor %}
+      </div>
+      {% if attempt_error %}<p class="error" role="alert">{{ t(attempt_error) }}</p>{% endif %}
+      <button type="submit" class="btn-accent">{{ t("study_save") }}</button>
+    </form>
+  </details>
+
+  <h3 class="section-head"><span>{{ t("study_notebook") }}</span><span>{{ detail.counts.pending }}/{{ detail.counts.by_domain.values() | sum }}</span></h3>
+  <p class="eyebrow">{% for kind, n in detail.counts.by_type | dictsort %}{{ t("study_type_" ~ kind) }} {{ n }}{% if not loop.last %} · {% endif %}{% endfor %}
+    · {% if detail.pending %}<a href="/studies/{{ s.id }}">{{ t("study_show_all") }}</a>{% else %}<a href="/studies/{{ s.id }}?pending=1">{{ t("study_show_pending") }}</a>{% endif %}</p>
+  {% for domain, errs in detail.errors | groupby("domain") %}
+  <h4 class="study-group">{{ t("study_domain_short", code=domain) }} · {{ dn.get(domain, "") }} <span class="study-count">{{ errs | length }}</span></h4>
+  <ul class="job-list">
+    {% for e in errs %}
+    <li class="study-error{% if e.reviewed_at %} is-reviewed{% endif %}" id="e-{{ e.id }}">
+      <p><span class="tag">{{ e.task }}</span> {{ e.rule }}</p>
+      <p class="study-when">{{ e.origin }}{% if e.error_type %} · {{ t("study_type_" ~ e.error_type) }}{% endif %}</p>
+      {% if e.scenario or e.chosen or e.correct_answer or e.others_why %}
+      <details><summary class="link-button">{{ t("study_details") }}</summary>
+        {% if e.scenario %}<p><strong>{{ t("study_scenario") }}</strong> {{ e.scenario }}</p>{% endif %}
+        {% if e.keywords %}<p><strong>{{ t("study_keywords") }}</strong> {{ e.keywords }}</p>{% endif %}
+        {% if e.chosen %}<p><strong>{{ t("study_chosen") }}</strong> {{ e.chosen }}{% if e.chosen_why %} — {{ e.chosen_why }}{% endif %}</p>{% endif %}
+        {% if e.correct_answer %}<p><strong>{{ t("study_correct_answer") }}</strong> {{ e.correct_answer }}</p>{% endif %}
+        {% if e.others_why %}<p><strong>{{ t("study_others_why") }}</strong> {{ e.others_why }}</p>{% endif %}
+      </details>
+      {% endif %}
+      <form method="post" action="/studies/{{ s.id }}/errors/{{ e.id }}/reviewed">
+        {% if detail.pending %}<input type="hidden" name="pending" value="1">{% endif %}
+        <button type="submit" class="btn-quiet">{{ t("study_unreview") if e.reviewed_at else t("study_review") }}</button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endfor %}
+  {% if not detail.errors %}<p class="empty">{{ t("study_no_errors") }}</p>{% endif %}
+  <details class="study-form"{% if error_error %} open{% endif %}>
+    <summary class="link-button">{{ t("study_add_error") }}</summary>
+    <form class="note-new" method="post" action="/studies/{{ s.id }}/errors" novalidate>
+      <div class="study-new-row">
+        <input name="origin" type="text" maxlength="120" placeholder="{{ t('study_origin') }}" aria-label="{{ t('study_origin') }}" value="{{ error_draft.origin or '' }}">
+        <input name="task" type="text" maxlength="16" placeholder="{{ t('study_task') }}" aria-label="{{ t('study_task') }}" value="{{ error_draft.task or '' }}">
+      </div>
+      <textarea name="rule" rows="2" maxlength="2000" placeholder="{{ t('study_rule') }}" aria-label="{{ t('study_rule') }}">{{ error_draft.rule or '' }}</textarea>
+      {% if error_error %}<p class="error" role="alert">{{ t(error_error) }}</p>{% endif %}
+      <button type="submit" class="btn-accent">{{ t("study_save") }}</button>
+    </form>
+  </details>
+  {% endif %}
   {% set open_items = detail["items"] | selectattr("status", "equalto", "open") | list %}
   {% set done_items = detail["items"] | selectattr("status", "equalto", "done") | list %}
   <h3 class="section-head"><span>{{ t("study_open") }}</span><span>{{ open_items | length }}</span></h3>
