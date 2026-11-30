@@ -27,6 +27,22 @@
 2. New items: `create_items([{…, "track_id": <id>}])`. Existing ones: `update_item(id, track_id=<id>)`.
 3. `get_track(id)` gives progress and open items; the Studies tab shows the same with bars.
 
+## S2: practice exams and the error notebook
+
+- **Upsert by a natural key, again.** An attempt is unique per `(track_id, source)`, so re-sending
+  "Official Pretest" with corrected numbers updates it instead of adding a second point to the trend.
+- **Validate the merged record.** `update_error` merges the changes into the stored error and runs the same
+  checks as `add_error` (required fields, task inside the track's domains, `error_type`). One validation path,
+  no way to edit an error into a state that could not have been created.
+- **Store what you group by.** The error's `domain` is derived from `task` on every write and kept as a
+  column, so grouping and counting stay in SQL and the page needs no parsing.
+- **Partial scores are normal.** Simulators often report only some domains, so `by_domain` may cover any
+  subset of the track's domains and the per-domain totals are not forced to add up to the overall total.
+
+MCP: `add_attempt(track_id, source, taken_at, correct, total, by_domain={"1": [1, 5]})`,
+`add_error(track_id, origin, task, rule, chosen=…, correct_answer=…, others_why=…, error_type="trap")`,
+`list_errors(track_id, reviewed=False)` for the week before the exam, `set_error_reviewed(id)`.
+
 ## Pitfalls
 
 - The migration runner splits SQL on `;`, including inside comments: keep semicolons out of `--` lines.

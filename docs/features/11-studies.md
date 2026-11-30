@@ -1,7 +1,7 @@
 # 11 · Studies: courses, certifications and books, with progress, error notebook and practice scores
 
 - **Date:** 2026-11-30
-- **Status:** proposed
+- **Status:** S1 delivered (PR #22) · S2 in review
 - **ADRs:** —
 - **Slices:** S1 tracks + Studies tab + item ownership · S2 error notebook + practice attempts (one PR each)
 
