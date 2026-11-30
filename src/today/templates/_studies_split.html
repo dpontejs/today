@@ -23,8 +23,8 @@
   {% set is_selected = selected and selected.id == s.id %}
   <li class="row job-row{% if is_selected %} is-selected{% endif %}">
     <span class="time job-score study-key">{{ s.key }}</span>
-    <a class="title job-link" href="/studies/{{ s.id }}"{% if is_selected %} aria-current="true"{% endif %}><span class="job-company">{{ s.name }}</span><span class="study-progress">{{ bar(progress[s.id]) }}</span></a>
-    <span class="job-pills"><span class="pill pill-quiet">{{ t("study_status_" ~ s.status) }}</span>{% if days_left[s.id] is not none %} <span class="status">{{ when(days_left[s.id]) }}</span>{% endif %}</span>
+    <a class="title job-link" href="/studies/{{ s.id }}"{% if is_selected %} aria-current="true"{% endif %}><span class="job-company">{{ s.name }}</span><span class="study-progress">{{ bar(progress[s.id]) }}{% if days_left[s.id] is not none %}<span class="status study-days">{{ when(days_left[s.id]) }}</span>{% endif %}</span></a>
+    <span class="job-pills"><span class="pill pill-quiet">{{ t("study_status_" ~ s.status) }}</span></span>
   </li>
   {% endfor %}
 </ol>

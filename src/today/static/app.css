@@ -584,11 +584,14 @@ textarea[aria-invalid="true"] { border-color: var(--late); }
 .job-actions { display: flex; flex-wrap: wrap; gap: 10px; padding-bottom: 24px; }
 
 @media (min-width: 900px) {
-  .board.board-wide { max-width: 1440px; margin: 0; padding-left: 40px; padding-right: 40px; }
-  .board-wide .split { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.6fr); gap: 40px; }
+  /* Exactly one viewport tall: the header takes what it needs and each column scrolls on its own down to the
+     bottom edge (a sticky detail with a guessed max-height left its last lines under the fold). */
+  .board.board-wide { max-width: 1440px; margin: 0; padding-left: 40px; padding-right: 40px; height: 100dvh; min-height: 0; padding-bottom: 0; }
+  .board-wide .split { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.6fr); gap: 40px; flex: 1; min-height: 0; }
+  .board-wide .split-list { overflow-y: auto; min-height: 0; padding-bottom: 24px; }
+  .board-wide .split-detail { overflow-y: auto; min-height: 0; padding-bottom: 24px; }
   .job-row { grid-template-columns: 62px minmax(0, 1fr) auto; }
   .job-row .job-pills { grid-column: 3; justify-content: flex-end; }
-  .split-detail { position: sticky; top: 24px; align-self: start; max-height: calc(100dvh - 48px); overflow-y: auto; }
 }
 
 /* Projects tab (feature 10): reuses the jobs list/detail; the form sits above the list */
@@ -642,3 +645,4 @@ textarea[aria-invalid="true"] { border-color: var(--late); }
 .study-error p { margin: 0 0 4px; }
 .study-error.is-reviewed { opacity: 0.6; }
 .study-form { margin: 8px 0 18px; }
+.study-days { margin-left: auto; }

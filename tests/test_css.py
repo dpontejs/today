@@ -62,3 +62,23 @@ def test_desktop_sidebar_and_reading_width():
     assert "position: fixed" in nav or "position: sticky" in nav
     assert "left: 0" in nav
     assert "max-width" in rule_in(desktop, ".board")
+
+
+def test_split_columns_scroll_to_the_bottom_of_the_viewport():
+    """The detail panel used `max-height: calc(100dvh - 48px)` but starts below the page header, so its last
+    lines (the action buttons) sat under the fold. On desktop the wide board is exactly one viewport tall and
+    each column scrolls on its own down to the bottom edge."""
+    assert "max-height: calc(100dvh" not in CSS
+    wide = rule(".board.board-wide")
+    assert "height: 100dvh" in wide
+    split = rule(".board-wide .split")
+    assert "flex: 1" in split and "min-height: 0" in split
+    for column in (".board-wide .split-list", ".board-wide .split-detail"):
+        assert "overflow-y: auto" in rule(column)
+
+
+def test_study_days_left_sits_under_the_title():
+    """With the days left in the pills column the track names were squeezed into three lines."""
+    template = (Path(__file__).parents[1] / "src/today/templates/_studies_split.html").read_text()
+    pills = template[template.index('class="job-pills"') :].split("</span></span>")[0]
+    assert "when(" not in pills
