@@ -1,0 +1,158 @@
+"""Layout checks in a real browser (headless Chromium via Playwright).
+
+Unit tests render HTML but never lay it out, so a panel whose bottom sits under the fold or a row that pushes
+the page sideways passes them. These tests serve the app with fake data and measure the rendered pages at a
+phone and a desktop size. Setup once per machine: `uv run playwright install chromium`."""
+
+import socket
+import threading
+import time
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+import uvicorn
+from argon2 import PasswordHasher
+from conftest import PASSPHRASE
+from playwright.sync_api import Page, sync_playwright
+
+from today.app import create_app
+from today.config import Settings
+from today.items.repo import ItemIn, insert_item, mark_done
+from today.projects import repo as projects_repo
+from today.studies import notebook as nb
+from today.studies import repo as sr
+
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+PHONE = (390, 844)
+DESKTOPS = [(1280, 720), (1459, 991), (1920, 1080)]
+LONG = "Manage Deployment Infrastructure (1h) + Provision and Configure Resources (1h30) + Orchestration"
+
+
+def _seed(conn) -> dict[str, int]:
+    domains = [sr.Domain(str(i), f"Domain {i} with a fairly long official name", 25.0) for i in range(1, 5)]
+    cert = sr.upsert_track(
+        conn,
+        NOW,
+        key="CERT",
+        name="Some Professional Certification - Associate (XYZ-C02)",
+        kind="certification",
+        target_date="2027-01-08",
+        domains=domains,
+    )
+    sr.upsert_track(
+        conn, NOW, key="BOOK", name="A Technical Book With A Rather Long Title (Author)", kind="book"
+    )
+    for i in range(24):
+        item = insert_item(
+            conn, ItemIn(title=f"Block {i}: {LONG}", due_at=NOW + timedelta(days=i)), NOW, track_id=cert.id
+        )
+        if i < 4:
+            mark_done(conn, item.id, NOW)
+    nb.add_attempt(
+        conn,
+        NOW,
+        track_id=cert.id,
+        source="Diagnostic",
+        taken_at="2026-11-26",
+        correct=12,
+        total=20,
+        by_domain={"1": [1, 5], "2": [4, 5], "3": [5, 5], "4": [2, 5]},
+    )
+    for task in ("1.1", "1.2", "4.2"):
+        nb.add_error(conn, NOW, track_id=cert.id, origin="Diagnostic", task=task, rule=LONG, scenario=LONG)
+    project = projects_repo.create_project(conn, "some-project", LONG * 3, NOW)
+    return {"track": cert.id, "project": project}
+
+
+@pytest.fixture(scope="module")
+def server(tmp_path_factory):
+
+    settings = Settings(
+        db_path=tmp_path_factory.mktemp("browser") / "today.db",
+        passphrase_hash=PasswordHasher().hash(PASSPHRASE),
+        session_secret="test-secret",
+        tz=ZoneInfo("America/Fortaleza"),
+        cookie_secure=False,
+    )
+    app = create_app(settings)
+    app.state.clock = lambda: NOW
+    app.state.extractor = None
+    ids = _seed(app.state.conn)
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    srv = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    threading.Thread(target=srv.run, daemon=True).start()
+    while not srv.started:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}", ids
+    srv.should_exit = True
+
+
+@pytest.fixture(scope="module")
+def page(server):
+    base, _ = server
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        pg = browser.new_page()
+        pg.goto(base + "/login")
+        pg.fill('input[name="passphrase"]', PASSPHRASE)
+        pg.press('input[name="passphrase"]', "Enter")
+        pg.wait_for_url(base + "/")
+        yield pg
+        browser.close()
+
+
+def _open(page: Page, url: str, size: tuple[int, int]) -> None:
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.goto(url)
+
+
+def _paths(ids: dict[str, int]) -> list[str]:
+    return [
+        "/",
+        "/calendar",
+        "/notes",
+        "/jobs",
+        "/projects",
+        f"/projects/{ids['project']}",
+        "/studies",
+        f"/studies/{ids['track']}",
+    ]
+
+
+@pytest.mark.parametrize("size", [PHONE, *DESKTOPS], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_no_page_overflows_sideways(server, page: Page, size):
+    base, ids = server
+    for path in _paths(ids):
+        _open(page, base + path, size)
+        overflow = page.evaluate("() => document.documentElement.scrollWidth - innerWidth")
+        assert overflow <= 0, f"{path} at {size} is {overflow}px wider than the viewport"
+
+
+@pytest.mark.parametrize("size", [PHONE, *DESKTOPS], ids=lambda s: f"{s[0]}x{s[1]}")
+@pytest.mark.parametrize("kind", ["studies", "projects"])
+def test_detail_actions_reachable(server, page: Page, size, kind):
+    """Scroll every scrollable box and the page to the end: the actions must end inside the viewport."""
+    base, ids = server
+    _open(page, f"{base}/{kind}/{ids['track' if kind == 'studies' else 'project']}", size)
+    bottom, height = page.evaluate(
+        """() => {
+          const boxes = document.querySelectorAll('.split-detail, .split-list');
+          for (const el of boxes) el.scrollTop = el.scrollHeight;
+          window.scrollTo(0, document.documentElement.scrollHeight);
+          return [document.querySelector('.job-actions').getBoundingClientRect().bottom, innerHeight];
+        }"""
+    )
+    assert bottom <= height, f"/{kind} at {size}: actions end at {bottom:.0f}px, viewport is {height}px"
+
+
+@pytest.mark.parametrize("size", DESKTOPS, ids=lambda s: f"{s[0]}x{s[1]}")
+def test_desktop_detail_panel_ends_at_the_viewport(server, page: Page, size):
+    base, ids = server
+    _open(page, f"{base}/studies/{ids['track']}", size)
+    bottom, height = page.evaluate(
+        "() => [document.querySelector('.split-detail').getBoundingClientRect().bottom, innerHeight]"
+    )
+    assert bottom <= height + 1, f"detail panel ends at {bottom:.0f}px, viewport is {height}px"
