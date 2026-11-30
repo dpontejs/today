@@ -21,7 +21,7 @@ topic notes per domain (they stay in each study repo, e.g. `aws-mla-c02-prep/not
 
 ## Contracts — S1
 
-- Migration `008_tracks.sql`:
+- Migration `009_tracks.sql`:
   `tracks(id, key TEXT UNIQUE NOT NULL, name, kind CHECK IN ('course','certification','book'), status CHECK IN
   ('active','paused','done','dropped') DEFAULT 'active', target_date TEXT NULL, url TEXT NULL, created_at, updated_at)`;
   `track_domains(id, track_id → tracks ON DELETE CASCADE, code TEXT, name, weight REAL NULL, UNIQUE(track_id, code))`;
@@ -44,7 +44,7 @@ topic notes per domain (they stay in each study repo, e.g. `aws-mla-c02-prep/not
 
 ## Contracts — S2
 
-- Migration `009_track_study.sql`:
+- Migration `010_track_study.sql`:
   `track_attempts(id, track_id, source, taken_at DATE NOT NULL, correct INT, total INT, scaled INT NULL,
   by_domain_json, notes NULL, created_at, UNIQUE(track_id, source))` — `by_domain_json` = `{"1": [1, 5]}`
   (correct, total). Valid: `0 ≤ correct ≤ total` everywhere; keys ⊆ the track's domain codes (any subset;

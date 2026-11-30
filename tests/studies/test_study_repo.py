@@ -27,7 +27,7 @@ def test_migration_keeps_existing_items_without_track(tmp_path: Path, monkeypatc
     old = tmp_path / "old"
     old.mkdir()
     for f in sorted(db.MIGRATIONS_DIR.glob("*.sql")):
-        if f.name < "008":
+        if f.name < "009":
             shutil.copy(f, old / f.name)
     real = db.MIGRATIONS_DIR
     conn = db.connect(tmp_path / "t.db")
@@ -38,7 +38,7 @@ def test_migration_keeps_existing_items_without_track(tmp_path: Path, monkeypatc
         (DUE.isoformat(), NOW.isoformat()),
     )
     monkeypatch.setattr(db, "MIGRATIONS_DIR", real)
-    assert "008_tracks.sql" in db.migrate(conn)
+    assert db.migrate(conn) == ["009_tracks.sql"]
     row = conn.execute("SELECT title, track_id FROM items").fetchone()
     assert (row["title"], row["track_id"]) == ("kept", None)
 

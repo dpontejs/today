@@ -491,3 +491,15 @@ def test_mcp_upsert_and_get_track(client: TestClient):
     assert len(call("list_tracks", {"status": "all"})["result"]) == 1
     error = rpc(client, "tools/call", {"name": "get_track", "arguments": {"id": 999}}).json()["result"]
     assert error["isError"] is True
+
+
+def test_mcp_list_jobs_shows_when_a_job_closed(conn: sqlite3.Connection):
+    from today.jobs import repo as jobs_repo
+
+    first, second = seed_jobs(conn)
+    jobs_repo.close_jobs(conn, [first], NOW)
+
+    by_id = {j["id"]: j for j in mcp_server.list_jobs(conn, TZ, status="all", limit=30)}
+
+    assert by_id[first]["closed_at"] == "2026-11-10T09:00:00-03:00"
+    assert by_id[second]["closed_at"] is None
