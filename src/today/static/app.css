@@ -215,6 +215,7 @@ input[type="text"], input[type="password"], input[type="datetime-local"], textar
 .pill-next { background: var(--accent); }
 .pill-late { background: var(--late); }
 .status { color: var(--muted); }
+.tag { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; color: var(--accent); border: 1px solid var(--rule); padding: 1px 4px; margin-right: 4px; }
 
 .row-done .title { text-decoration: line-through; color: var(--muted); }
 .row-done .time { color: var(--muted); }

@@ -47,6 +47,13 @@
     {% if not next_rows %}<p class="empty">{{ t("empty_week") }}</p>{% endif %}
   </section>
 
+  {% if study_rows %}
+  <section class="section" aria-labelledby="h-study">
+    <h2 class="section-head" id="h-study"><span>{{ t("section_study") }}</span><span>{{ study_rows | length }}</span></h2>
+    {% with rows=study_rows, list_class="", compact=False %}{% include "_rows.html" %}{% endwith %}
+  </section>
+  {% endif %}
+
   <details class="manual"{% if errors or not capture_enabled %} open{% endif %}>
     <summary class="link-button">{{ t("manual") }}</summary>
   <form class="add" method="post" action="/items" novalidate>
