@@ -19,6 +19,7 @@ from today.jobs.loop import run_jobs_loop, select_sources
 from today.llm.analyst import make_analyst
 from today.mcp_server import mount_mcp
 from today.projects import routes as project_routes
+from today.studies import routes as study_routes
 
 PACKAGE_DIR = Path(__file__).parent
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -109,6 +110,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(notes.router)
     app.include_router(job_routes.router)
     app.include_router(project_routes.router)
+    app.include_router(study_routes.router)
     app.include_router(push_routes.router)
     if settings.api_token:
         mcp = mount_mcp(app, settings.api_token)
