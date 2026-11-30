@@ -30,6 +30,7 @@ and a **Read next** pointer into the two architecture books.
 
 ```bash
 uv sync                      # create .venv from uv.lock
+uv run playwright install chromium   # once per machine: the browser for tests/browser (layout checks)
 uv run pytest tests/test_db.py
 sqlite3 data/today.db '.schema items'
 sqlite3 data/today.db 'SELECT * FROM schema_version'
