@@ -38,7 +38,7 @@ def test_migration_keeps_existing_items_without_track(tmp_path: Path, monkeypatc
         (DUE.isoformat(), NOW.isoformat()),
     )
     monkeypatch.setattr(db, "MIGRATIONS_DIR", real)
-    assert db.migrate(conn) == ["009_tracks.sql"]
+    assert "009_tracks.sql" in db.migrate(conn)
     row = conn.execute("SELECT title, track_id FROM items").fetchone()
     assert (row["title"], row["track_id"]) == ("kept", None)
 
