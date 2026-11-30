@@ -34,7 +34,7 @@ SQLite on a Docker volume                          (ADR 0002)
 8. Job pre-analysis: each new role scored 0–100 against my profile by Claude, strong matches pushed — [docs/features/08-job-pre-analysis.md](docs/features/08-job-pre-analysis.md), [guide](docs/guide/09-job-pre-analysis.md)
 9. Jobs tab: list + detail triage on desktop (to review, interested, applied, after the move, dismissed) — [guide](docs/guide/10-jobs-tab.md)
 10. Projects: idea evaluated against my profile and the gaps that repeat in the jobs I want; closed by the `/fechar-projeto` skill — [docs/features/10-projects.md](docs/features/10-projects.md), [guide](docs/guide/11-projects.md)
-11. Studies: courses, certifications and books as tracks that own their items, with progress and an Estudo block on Today (S1); error notebook and practice scores next (S2) — [docs/features/11-studies.md](docs/features/11-studies.md), [guide](docs/guide/12-studies.md)
+11. Studies: courses, certifications and books as tracks that own their items, with progress and an Estudo block on Today (S1), plus practice-exam scores per domain and an error notebook for certifications (S2) — [docs/features/11-studies.md](docs/features/11-studies.md), [guide](docs/guide/12-studies.md)
 
 ROADMAP import from the desktop is done through Claude + MCP (slice 2).
 

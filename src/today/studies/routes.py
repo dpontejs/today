@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from today.auth import require_session
+from today.studies import notebook as nb
 from today.studies import repo
 
 router = APIRouter(dependencies=[Depends(require_session)])
@@ -17,7 +18,9 @@ router = APIRouter(dependencies=[Depends(require_session)])
 MAX_NAME = 120
 
 
-def _render(request: Request, status_code: int = 200, selected=None, **context) -> HTMLResponse:
+def _render(
+    request: Request, status_code: int = 200, selected=None, pending: bool = False, **context
+) -> HTMLResponse:
     conn = request.app.state.conn
     today = request.app.state.clock().astimezone(request.app.state.settings.tz).date()
     tracks = repo.list_tracks(conn)
@@ -27,6 +30,14 @@ def _render(request: Request, status_code: int = 200, selected=None, **context) 
             "domains": repo.list_domains(conn, selected.id),
             "items": repo.track_items(conn, selected.id),
         }
+        if selected.kind == "certification":
+            detail |= {
+                "attempts": nb.list_attempts(conn, selected.id),
+                "errors": nb.list_errors(conn, selected.id, reviewed=False if pending else None),
+                "counts": nb.error_counts(conn, selected.id),
+                "domain_names": {d.code: d.name for d in detail["domains"]},
+                "pending": pending,
+            }
     return request.app.state.templates.TemplateResponse(
         request,
         "studies.html",
@@ -40,6 +51,10 @@ def _render(request: Request, status_code: int = 200, selected=None, **context) 
             "list_url": "/studies",
             "error": None,
             "draft": {},
+            "attempt_error": None,
+            "attempt_draft": {},
+            "error_error": None,
+            "error_draft": {},
             **context,
         },
         status_code=status_code,
@@ -101,8 +116,8 @@ def create_track(
 
 
 @router.get("/studies/{track_id}", response_class=HTMLResponse)
-def study_detail(request: Request, track_id: int) -> HTMLResponse:
-    return _render(request, selected=_found(request, track_id))
+def study_detail(request: Request, track_id: int, pending: str = "") -> HTMLResponse:
+    return _render(request, selected=_found(request, track_id), pending=pending == "1")
 
 
 @router.post("/studies/{track_id}/status")
@@ -112,3 +127,80 @@ def set_status(request: Request, track_id: int, status: Annotated[str, Form()] =
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(repo.STATUSES)}")
     repo.set_status(request.app.state.conn, track_id, status, request.app.state.clock())
     return RedirectResponse(f"/studies/{track_id}", status_code=303)
+
+
+def _pair(raw: str) -> list[int] | None:
+    """'3/5' -> [3, 5]; blank -> None; anything else raises ValueError."""
+    raw = raw.strip()
+    if not raw:
+        return None
+    correct, _, total = raw.partition("/")
+    return [int(correct), int(total)]
+
+
+@router.post("/studies/{track_id}/attempts")
+async def add_attempt(request: Request, track_id: int) -> Response:
+    track = _found(request, track_id)
+    form = await request.form()
+    draft = {k: str(v) for k, v in form.items()}
+    try:
+        by_domain = {}
+        for code in [d.code for d in repo.list_domains(request.app.state.conn, track_id)]:
+            pair = _pair(draft.get(f"d_{code}", ""))
+            if pair is not None:
+                by_domain[code] = pair
+        nb.add_attempt(
+            request.app.state.conn,
+            request.app.state.clock(),
+            track_id=track_id,
+            source=draft.get("source", ""),
+            taken_at=draft.get("taken_at", ""),
+            correct=int(draft.get("correct", "")),
+            total=int(draft.get("total", "")),
+            by_domain=by_domain,
+        )
+    except ValueError:
+        return _render(
+            request, 422, selected=track, attempt_error="study_attempt_invalid", attempt_draft=draft
+        )
+    return RedirectResponse(f"/studies/{track_id}", status_code=303)
+
+
+@router.post("/studies/{track_id}/errors")
+def add_error(
+    request: Request,
+    track_id: int,
+    origin: Annotated[str, Form()] = "",
+    task: Annotated[str, Form()] = "",
+    rule: Annotated[str, Form()] = "",
+) -> Response:
+    track = _found(request, track_id)
+    try:
+        nb.add_error(
+            request.app.state.conn,
+            request.app.state.clock(),
+            track_id=track_id,
+            origin=origin,
+            task=task,
+            rule=rule,
+        )
+    except ValueError:
+        draft = {"origin": origin, "task": task, "rule": rule}
+        return _render(request, 422, selected=track, error_error="study_error_invalid", error_draft=draft)
+    return RedirectResponse(f"/studies/{track_id}", status_code=303)
+
+
+@router.post("/studies/{track_id}/errors/{error_id}/reviewed")
+def toggle_reviewed(
+    request: Request, track_id: int, error_id: int, pending: Annotated[str, Form()] = ""
+) -> Response:
+    _found(request, track_id)
+    error = nb.get_error(request.app.state.conn, error_id)
+    if error is None or error.track_id != track_id:
+        raise HTTPException(status_code=404)
+    nb.set_reviewed(request.app.state.conn, error_id, error.reviewed_at is None, request.app.state.clock())
+    suffix = "?pending=1" if pending == "1" else ""
+    return RedirectResponse(
+        f"/studies/{track_id}{suffix}#e-{error_id}" if not suffix else f"/studies/{track_id}{suffix}",
+        status_code=303,
+    )
