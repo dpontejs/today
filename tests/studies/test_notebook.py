@@ -129,3 +129,9 @@ def test_update_error_validates_type(conn, cert):
     with pytest.raises(ValueError, match="domain"):
         nb.update_error(conn, e.id, task="9.1")
     assert nb.update_error(conn, 999, rule="x") is None
+
+
+def test_resending_attempt_keeps_scaled_and_notes(conn, cert):
+    attempt(conn, cert, scaled=700, notes="timed, no breaks")
+    again = attempt(conn, cert, correct=13)
+    assert (again.correct, again.scaled, again.notes) == (13, 700, "timed, no breaks")

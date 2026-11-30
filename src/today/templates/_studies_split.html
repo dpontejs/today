@@ -64,6 +64,7 @@
       <div class="study-new-row">
         {% for d in detail.domains %}<input name="d_{{ d.code }}" type="text" placeholder="{{ t('study_domain_short', code=d.code) }} 3/5" aria-label="{{ d.name }}" value="{{ attempt_draft.get('d_' ~ d.code, '') }}">{% endfor %}
       </div>
+      <p class="eyebrow">{{ t("study_same_name_updates") }}</p>
       {% if attempt_error %}<p class="error" role="alert">{{ t(attempt_error) }}</p>{% endif %}
       <button type="submit" class="btn-accent">{{ t("study_save") }}</button>
     </form>
@@ -79,11 +80,12 @@
     <li class="study-error{% if e.reviewed_at %} is-reviewed{% endif %}" id="e-{{ e.id }}">
       <p><span class="tag">{{ e.task }}</span> {{ e.rule }}</p>
       <p class="study-when">{{ e.origin }}{% if e.error_type %} · {{ t("study_type_" ~ e.error_type) }}{% endif %}</p>
-      {% if e.scenario or e.chosen or e.correct_answer or e.others_why %}
+      {% if e.skill or e.scenario or e.keywords or e.chosen or e.chosen_why or e.correct_answer or e.others_why %}
       <details><summary class="link-button">{{ t("study_details") }}</summary>
+        {% if e.skill %}<p><strong>{{ t("study_skill") }}</strong> {{ e.skill }}</p>{% endif %}
         {% if e.scenario %}<p><strong>{{ t("study_scenario") }}</strong> {{ e.scenario }}</p>{% endif %}
         {% if e.keywords %}<p><strong>{{ t("study_keywords") }}</strong> {{ e.keywords }}</p>{% endif %}
-        {% if e.chosen %}<p><strong>{{ t("study_chosen") }}</strong> {{ e.chosen }}{% if e.chosen_why %} — {{ e.chosen_why }}{% endif %}</p>{% endif %}
+        {% if e.chosen or e.chosen_why %}<p><strong>{{ t("study_chosen") }}</strong> {{ e.chosen or "" }}{% if e.chosen_why %} — {{ e.chosen_why }}{% endif %}</p>{% endif %}
         {% if e.correct_answer %}<p><strong>{{ t("study_correct_answer") }}</strong> {{ e.correct_answer }}</p>{% endif %}
         {% if e.others_why %}<p><strong>{{ t("study_others_why") }}</strong> {{ e.others_why }}</p>{% endif %}
       </details>

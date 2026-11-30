@@ -88,7 +88,7 @@ def add_attempt(
     scaled: int | None = None,
     notes: str | None = None,
 ) -> Attempt:
-    """Insert, or update the attempt with the same `source` on this track."""
+    """Insert, or update the attempt with the same `source` on this track (omitted scaled/notes are kept)."""
     codes = _certification(conn, track_id)
     source = source.strip()
     if not source:
@@ -110,8 +110,8 @@ def add_attempt(
                (track_id, source, taken_at, correct, total, scaled, by_domain_json, notes, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (track_id, source) DO UPDATE SET taken_at = excluded.taken_at,
-               correct = excluded.correct, total = excluded.total, scaled = excluded.scaled,
-               by_domain_json = excluded.by_domain_json, notes = excluded.notes
+               correct = excluded.correct, total = excluded.total, scaled = COALESCE(excluded.scaled, scaled),
+               by_domain_json = excluded.by_domain_json, notes = COALESCE(excluded.notes, notes)
            RETURNING *""",
         (track_id, source, day, correct, total, scaled, json.dumps(by_domain), notes, to_db(now)),
     ).fetchone()

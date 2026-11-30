@@ -118,3 +118,20 @@ def test_course_track_has_no_notebook(client):
     html = client.get(f"/studies/{course}").text
     assert "CADERNO DE ERROS" not in html and "SIMULADOS" not in html
     assert post_attempt(client, course).status_code == 422
+
+
+def test_error_details_show_every_stored_field(client, cert):
+    nb.add_error(
+        db(client), NOW, track_id=cert, origin="D", task="4.2", rule="r",
+        skill="4.2.6", keywords="lowest cost, interruptions",
+    )  # fmt: skip
+    nb.add_error(
+        db(client), NOW, track_id=cert, origin="D", task="4.3", rule="r2", chosen_why="sounded cheaper"
+    )
+    html = client.get(f"/studies/{cert}").text
+    for text in ("4.2.6", "lowest cost, interruptions", "sounded cheaper"):
+        assert text in html
+
+
+def test_attempt_form_says_same_name_updates(client, cert):
+    assert "mesmo nome atualiza" in client.get(f"/studies/{cert}").text
