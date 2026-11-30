@@ -13,7 +13,7 @@
   {% else %}
   <span class="when {% if kind == 'late' %}when-late{% endif %}"><span class="day">{{ day_label(item.due_at) }}</span><span class="when-time">{{ item.due_at | local_time }}</span></span>
   {% endif %}
-  <span class="title">{{ item.title }}</span>
+  <span class="title">{% if item.track_id and track_keys and item.track_id in track_keys %}<span class="tag">{{ track_keys[item.track_id] }}</span> {% endif %}{{ item.title }}</span>
   {% if kind == "late" %}
   <span class="pill pill-late">{{ t("pill_late") }}</span>
   {% elif is_next %}

@@ -215,6 +215,7 @@ input[type="text"], input[type="password"], input[type="datetime-local"], textar
 .pill-next { background: var(--accent); }
 .pill-late { background: var(--late); }
 .status { color: var(--muted); }
+.tag { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; color: var(--accent); border: 1px solid var(--rule); padding: 1px 4px; margin-right: 4px; }
 
 .row-done .title { text-decoration: line-through; color: var(--muted); }
 .row-done .time { color: var(--muted); }
@@ -622,3 +623,14 @@ textarea[aria-invalid="true"] { border-color: var(--late); }
 @media (min-width: 900px) {
   .nav-lang .link-button { padding: 0 var(--gutter); }
 }
+
+/* Studies (feature 11) */
+.study-new-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.study-new-row input[type="date"] { grid-column: 1 / -1; min-width: 0; }
+.study-key { font-family: var(--font-mono); font-size: 13px; color: var(--accent); }
+.study-progress { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.study-bar { flex: 1; max-width: 160px; height: 4px; background: var(--rule); }
+.study-bar > span { display: block; height: 100%; background: var(--accent); }
+.study-progress-big .study-bar { max-width: none; height: 6px; }
+.study-count { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+.study-when { font-family: var(--font-mono); font-size: 12px; color: var(--muted); text-transform: uppercase; }

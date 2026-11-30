@@ -48,7 +48,7 @@ def build_today(
         today=today,
         next=upcoming,
         done_today=done_today,
-        next_item_id=today[0].id if today else None,
+        next_item_id=next((i.id for i in today if i.track_id is None), None),  # study items have their block
     )
 
 

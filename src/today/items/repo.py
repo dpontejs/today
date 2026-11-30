@@ -26,6 +26,7 @@ class Item:
     source: str
     source_key: str | None
     created_at: datetime
+    track_id: int | None = None
 
 
 def to_db(value: datetime) -> str:
@@ -48,6 +49,7 @@ def row_to_item(row: sqlite3.Row) -> Item:
         source=row["source"],
         source_key=row["source_key"],
         created_at=datetime.fromisoformat(row["created_at"]),
+        track_id=row["track_id"],
     )
 
 
@@ -57,11 +59,12 @@ def insert_item(
     now: datetime,
     source: str = "manual",
     source_key: str | None = None,
+    track_id: int | None = None,
 ) -> Item | None:
     """Insert one item. With a `source_key` that already exists, nothing is inserted and None is returned."""
     row = conn.execute(
-        """INSERT INTO items (title, notes, due_at, remind_at, source, source_key, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+        """INSERT INTO items (title, notes, due_at, remind_at, source, source_key, created_at, track_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (source_key) DO NOTHING
            RETURNING *""",
         (
@@ -72,6 +75,7 @@ def insert_item(
             source,
             source_key,
             to_db(now),
+            track_id,
         ),
     ).fetchone()
     return row_to_item(row) if row else None
@@ -102,11 +106,11 @@ def reopen(conn: sqlite3.Connection, item_id: int) -> Item | None:
     return get_item(conn, item_id)
 
 
-UPDATABLE = ("title", "due_at", "notes")
+UPDATABLE = ("title", "due_at", "notes", "track_id")
 
 
 def update_item(conn: sqlite3.Connection, item_id: int, changes: dict) -> Item | None:
-    """Set only the given columns (`title`, `due_at` aware datetime, `notes` str or None)."""
+    """Set only the given columns (`title`, `due_at` aware datetime, `notes` and `track_id` value or None)."""
     unknown = set(changes) - set(UPDATABLE)
     if unknown:
         raise ValueError(f"cannot update {sorted(unknown)}")

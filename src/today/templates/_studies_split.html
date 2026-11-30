@@ -1,0 +1,56 @@
+{% extends "_split.html" %}
+{% macro bar(p) %}{% if p %}{% set pct = (100 * p[0] / p[1]) | round | int %}<span class="study-bar" role="img" aria-label="{{ p[0] }}/{{ p[1] }}"><span style="width: {{ pct }}%"></span></span><span class="study-count">{{ p[0] }}/{{ p[1] }}</span>{% else %}<span class="study-count">—</span>{% endif %}{% endmacro %}
+{% macro when(n) %}{% if n is none %}{% elif n < 0 %}{{ t("study_closed") }}{% elif n == 0 %}{{ t("study_today") }}{% else %}{{ t("study_days_left", n=n) }}{% endif %}{% endmacro %}
+{% block list %}
+<form class="note-new project-new" method="post" action="/studies" novalidate hx-disabled-elt="find button">
+  <label for="study-name" class="visually-hidden">{{ t("study_name") }}</label>
+  <input id="study-name" name="name" type="text" maxlength="120" placeholder="{{ t('study_name') }}" value="{{ draft.name or '' }}">
+  <div class="study-new-row">
+    <label for="study-key" class="visually-hidden">{{ t("study_key") }}</label>
+    <input id="study-key" name="key" type="text" maxlength="16" placeholder="{{ t('study_key') }}" value="{{ draft.key or '' }}">
+    <label for="study-kind" class="visually-hidden">{{ t("study_kind") }}</label>
+    <select id="study-kind" name="kind">
+      {% for k in kinds %}<option value="{{ k }}"{% if draft.kind == k %} selected{% endif %}>{{ t("study_kind_" ~ k) }}</option>{% endfor %}
+    </select>
+    <label for="study-date" class="visually-hidden">{{ t("study_target") }}</label>
+    <input id="study-date" name="target_date" type="date" value="{{ draft.target_date or '' }}">
+  </div>
+  {% if error %}<p class="error" role="alert">{{ t(error) }}</p>{% endif %}
+  <button type="submit" class="btn-accent">{{ t("study_create") }}</button>
+</form>
+<ol class="rows jobs">
+  {% for s in tracks %}
+  {% set is_selected = selected and selected.id == s.id %}
+  <li class="row job-row{% if is_selected %} is-selected{% endif %}">
+    <span class="time job-score study-key">{{ s.key }}</span>
+    <a class="title job-link" href="/studies/{{ s.id }}"{% if is_selected %} aria-current="true"{% endif %}><span class="job-company">{{ s.name }}</span><span class="study-progress">{{ bar(progress[s.id]) }}</span></a>
+    <span class="job-pills"><span class="pill pill-quiet">{{ t("study_status_" ~ s.status) }}</span>{% if days_left[s.id] is not none %} <span class="status">{{ when(days_left[s.id]) }}</span>{% endif %}</span>
+  </li>
+  {% endfor %}
+</ol>
+{% if not tracks %}<p class="empty">{{ t("studies_empty") }}</p>{% endif %}
+{% endblock %}
+{% block detail %}
+{% if selected %}{% set s = selected %}
+<article class="job-detail" aria-labelledby="study-title">
+  <p class="eyebrow">{{ t("study_kind_" ~ s.kind) }} · {{ t("study_status_" ~ s.status) }}{% if s.target_date %} · {{ s.target_date }} · {{ when(days_left[s.id]) }}{% endif %}</p>
+  <h2 class="job-title" id="study-title">{{ s.name }}</h2>
+  <p class="study-progress study-progress-big">{{ bar(progress[s.id]) }}</p>
+  {% if detail.domains %}
+  <h3 class="section-head"><span>{{ t("study_domains") }}</span><span>{{ detail.domains | length }}</span></h3>
+  <ul class="job-list">{% for d in detail.domains %}<li>{{ d.code }}. {{ d.name }}{% if d.weight is not none %} · {{ d.weight | round | int }}%{% endif %}</li>{% endfor %}</ul>
+  {% endif %}
+  {% set open_items = detail["items"] | selectattr("status", "equalto", "open") | list %}
+  {% set done_items = detail["items"] | selectattr("status", "equalto", "done") | list %}
+  <h3 class="section-head"><span>{{ t("study_open") }}</span><span>{{ open_items | length }}</span></h3>
+  <ul class="job-list">{% for i in open_items %}<li><span class="study-when">{{ day_label(i.due_at) }}</span> {{ i.title }}</li>{% endfor %}</ul>
+  <h3 class="section-head"><span>{{ t("study_done") }}</span><span>{{ done_items | length }}</span></h3>
+  <ul class="job-list">{% for i in done_items %}<li class="meet">✓ {{ i.title }}</li>{% endfor %}</ul>
+  <form class="job-actions" method="post" action="/studies/{{ s.id }}/status">
+    {% for st in ("active", "paused", "done", "dropped") %}
+    <button class="{{ 'btn-accent' if st == 'active' else 'btn-quiet' }}" name="status" value="{{ st }}"{% if s.status == st %} disabled{% endif %}>{{ t("study_set_" ~ st) }}</button>
+    {% endfor %}
+  </form>
+</article>
+{% endif %}
+{% endblock %}
