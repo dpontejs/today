@@ -1,5 +1,6 @@
 """Storage for study tracks (feature 11): courses, certifications and books that own items. Plain SQL."""
 
+import re
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -8,6 +9,7 @@ from today.items.repo import Item, row_to_item, to_db
 
 KINDS = ("course", "certification", "book")
 STATUSES = ("active", "paused", "done", "dropped")
+KEY_RE = re.compile(r"^[A-Z0-9_-]{1,16}$")  # short tag shown on every Today row
 
 
 @dataclass(frozen=True)
@@ -35,8 +37,14 @@ def _track(row: sqlite3.Row) -> Track:
 
 
 def _check(
-    kind: str | None, status: str | None, target_date: str | None, domains: list[Domain] | None
+    kind: str | None,
+    status: str | None,
+    target_date: str | None,
+    domains: list[Domain] | None,
+    key: str | None = None,
 ) -> None:
+    if key is not None and not KEY_RE.match(key):
+        raise ValueError("key must be 1 to 16 of A-Z, 0-9, - or _")
     if kind is not None and kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}")
     if status is not None and status not in STATUSES:
@@ -64,7 +72,7 @@ def upsert_track(
 ) -> Track:
     """Create or update by `key`. On an existing track `None` keeps a field, `""` clears target_date/url and
     `domains` replaces the list (`[]` clears). Validation happens before any write."""
-    _check(kind, status, target_date, domains)
+    _check(kind, status, target_date, domains, key)
     existing = get_track_by_key(conn, key)
     conn.execute("BEGIN")
     try:

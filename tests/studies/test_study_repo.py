@@ -139,3 +139,10 @@ def test_track_items_open_first_then_done(conn: sqlite3.Connection):
     _item(conn, "b", t.id)
     mark_done(conn, a.id, NOW)
     assert [i.title for i in sr.track_items(conn, t.id)] == ["b", "a"]
+
+
+def test_upsert_rejects_bad_key(conn: sqlite3.Connection):
+    for key in ("aws mla c02 practice exam set", "", "MC!"):
+        with pytest.raises(ValueError, match="key"):
+            _track(conn, key=key)
+    assert sr.list_tracks(conn) == []

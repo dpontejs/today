@@ -3,7 +3,6 @@
 Items are assigned to tracks through MCP (`create_items`/`update_item` with `track_id`); this page creates
 tracks and moves them between statuses. Tracks are never deleted: `dropped` puts them at the end."""
 
-import re
 from datetime import date
 from typing import Annotated
 
@@ -16,7 +15,6 @@ from today.studies import repo
 router = APIRouter(dependencies=[Depends(require_session)])
 
 MAX_NAME = 120
-KEY_RE = re.compile(r"^[A-Z0-9_-]{1,16}$")
 
 
 def _render(request: Request, status_code: int = 200, selected=None, **context) -> HTMLResponse:
@@ -81,7 +79,7 @@ def create_track(
     }
     valid_name = 0 < len(draft["name"]) <= MAX_NAME
     error = None
-    if not valid_name or kind not in repo.KINDS or not KEY_RE.match(draft["key"]):
+    if not valid_name or kind not in repo.KINDS or not repo.KEY_RE.match(draft["key"]):
         error = "study_invalid"
     elif repo.get_track_by_key(conn, draft["key"]) is not None:
         error = "study_key_taken"

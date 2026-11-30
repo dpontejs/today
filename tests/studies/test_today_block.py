@@ -93,3 +93,11 @@ def test_done_study_row_keeps_tag(client, db, track):
 def test_study_block_hidden_without_track_items(client, db):
     add(db, "Pay rent", NOW + timedelta(hours=1))
     assert section(client.get("/").text, "h-study") == ""
+
+
+def test_done_study_item_stays_in_study_block_after_reload(client, db, track):
+    item = add(db, "Study chapter", NOW + timedelta(hours=2), track.id)
+    client.post(f"/items/{item.id}/done")
+    html = client.get("/").text
+    assert "Study chapter" not in section(html, "h-today")
+    assert "Study chapter" in section(html, "h-study")

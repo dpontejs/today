@@ -67,11 +67,12 @@ def _render_page(
             "day_choices": DAY_CHOICES,
             "late_rows": [(i, "late", False) for i in view.late if i.track_id is None],
             "today_rows": [(i, "today", i.id == view.next_item_id) for i in view.today if i.track_id is None]
-            + [(i, "done", False) for i in view.done_today],
+            + [(i, "done", False) for i in view.done_today if i.track_id is None],
             "next_rows": [(i, "next", False) for i in view.next if i.track_id is None],
             "study_rows": [(i, "late", False) for i in view.late if i.track_id is not None]
             + [(i, "today", False) for i in view.today if i.track_id is not None]
-            + [(i, "next", False) for i in view.next if i.track_id is not None],
+            + [(i, "next", False) for i in view.next if i.track_id is not None]
+            + [(i, "done", False) for i in view.done_today if i.track_id is not None],
             "track_keys": _track_keys(conn),
             "errors": errors or {},
             "form": form or {"title": "", "due_at": _default_due(now, settings.tz)},
