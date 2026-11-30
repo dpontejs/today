@@ -160,6 +160,12 @@ def test_mcp_lists_tools(client: TestClient):
         "upsert_track",
         "list_tracks",
         "get_track",
+        "add_attempt",
+        "list_attempts",
+        "add_error",
+        "update_error",
+        "list_errors",
+        "set_error_reviewed",
     }
 
 
@@ -503,3 +509,60 @@ def test_mcp_list_jobs_shows_when_a_job_closed(conn: sqlite3.Connection):
 
     assert by_id[first]["closed_at"] == "2026-11-10T09:00:00-03:00"
     assert by_id[second]["closed_at"] is None
+
+
+def test_get_track_has_latest_attempt_and_counts(conn: sqlite3.Connection):
+    from today.studies import notebook as nb
+    from today.studies import repo as sr
+
+    tid = sr.upsert_track(
+        conn, NOW, key="CERT", name="C", kind="certification", domains=[sr.Domain("1", "D", 28.0)]
+    ).id
+    detail = mcp_server.get_track(conn, tid, TZ)
+    assert detail["latest_attempt"] is None
+    assert detail["errors"] == {"by_domain": {}, "by_type": {}, "pending": 0}
+    nb.add_attempt(conn, NOW, track_id=tid, source="A", taken_at="2026-11-01", correct=1, total=2)
+    nb.add_attempt(conn, NOW, track_id=tid, source="B", taken_at="2026-11-20", correct=2, total=2)
+    nb.add_error(conn, NOW, track_id=tid, origin="B", task="1.1", rule="r", error_type="trap")
+    detail = mcp_server.get_track(conn, tid, TZ)
+    assert detail["latest_attempt"]["source"] == "B"
+    assert detail["errors"]["by_type"] == {"trap": 1}
+
+
+def test_mcp_attempts_and_errors_round_trip(client: TestClient):
+    def call(name: str, arguments: dict):
+        result = rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    def error(name: str, arguments: dict) -> str:
+        result = rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+        assert result.get("isError") is True
+        return result["content"][0]["text"]
+
+    domains = [{"code": c, "name": f"D{c}"} for c in "1234"]
+    tid = call("upsert_track", {"key": "CERT", "name": "C", "kind": "certification", "domains": domains})[
+        "id"
+    ]
+    by_domain = {"1": [1, 5], "2": [4, 5], "3": [5, 5], "4": [2, 5]}
+    args = {"track_id": tid, "source": "Diagnostic", "taken_at": "2026-11-26", "correct": 12, "total": 20}
+    first = call("add_attempt", {**args, "by_domain": by_domain})
+    again = call("add_attempt", {**args, "by_domain": by_domain, "scaled": 650})
+    assert first["id"] == again["id"] and again["scaled"] == 650
+    assert [a["by_domain"]["1"] for a in call("list_attempts", {"track_id": tid})["result"]] == [[1, 5]]
+    assert "domain" in error("add_attempt", {**args, "by_domain": {"9": [1, 5]}})
+
+    e = call(
+        "add_error",
+        {"track_id": tid, "origin": "Diagnostic", "task": "4.2", "rule": "Spot", "attempt_id": first["id"],
+         "chosen": "Savings Plans", "error_type": "knowledge"},
+    )  # fmt: skip
+    assert (e["domain"], e["reviewed"]) == ("4", False)
+    updated = call("update_error", {"id": e["id"], "correct_answer": "Managed Spot training"})
+    assert updated["correct_answer"] == "Managed Spot training" and updated["chosen"] == "Savings Plans"
+    assert "required" in error("add_error", {"track_id": tid, "origin": "x", "task": "1.1", "rule": " "})
+    assert call("set_error_reviewed", {"id": e["id"]})["reviewed"] is True
+    assert call("list_errors", {"track_id": tid, "reviewed": False})["result"] == []
+    assert [x["task"] for x in call("list_errors", {"track_id": tid, "task": "4.2"})["result"]] == ["4.2"]
+    assert call("set_error_reviewed", {"id": e["id"], "reviewed": False})["reviewed"] is False
+    assert "not found" in error("update_error", {"id": 999, "rule": "x"})

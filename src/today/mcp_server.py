@@ -30,6 +30,7 @@ from today.jobs import repo as jobs_repo
 from today.jobs.models import JobAnalysis
 from today.projects import repo as projects_repo
 from today.projects.gaps import GapStat, gap_stats
+from today.studies import notebook
 from today.studies import repo as studies_repo
 
 MAX_DESCRIPTION = 2000
@@ -103,11 +104,50 @@ class TrackOut(BaseModel):
     url: str | None
 
 
+class AttemptOut(BaseModel):
+    id: int
+    track_id: int
+    source: str
+    taken_at: str = Field(description="YYYY-MM-DD")
+    correct: int
+    total: int
+    scaled: int | None
+    by_domain: dict[str, list[int]] = Field(description="domain code -> [correct, total]")
+    notes: str | None
+
+
+class ErrorOut(BaseModel):
+    id: int
+    track_id: int
+    attempt_id: int | None
+    origin: str
+    task: str
+    domain: str
+    skill: str | None
+    scenario: str | None
+    keywords: str | None
+    chosen: str | None
+    chosen_why: str | None
+    correct_answer: str | None
+    others_why: str | None
+    error_type: Literal["knowledge", "reading", "trap"] | None
+    rule: str
+    reviewed: bool
+
+
+class ErrorCounts(BaseModel):
+    by_domain: dict[str, int]
+    by_type: dict[str, int] = Field(description="knowledge, reading, trap or unset -> count")
+    pending: int = Field(description="Errors not reviewed yet")
+
+
 class TrackDetail(TrackOut):
     domains: list[DomainIn]
     done: int
     total: int
     open_items: list[ItemOut]
+    latest_attempt: AttemptOut | None = None
+    errors: ErrorCounts
 
 
 class Profile(BaseModel):
@@ -296,6 +336,7 @@ def get_track(conn: sqlite3.Connection, track_id: int, tz: ZoneInfo) -> dict:
     if track is None:
         raise ValueError(f"track {track_id} not found")
     done, total = studies_repo.progress(conn, track_id) or (0, 0)
+    attempts = notebook.list_attempts(conn, track_id)
     return {
         **_track_out(track),
         "domains": [asdict(d) for d in studies_repo.list_domains(conn, track_id)],
@@ -304,7 +345,48 @@ def get_track(conn: sqlite3.Connection, track_id: int, tz: ZoneInfo) -> dict:
         "open_items": [
             _out(conn, i, tz) for i in studies_repo.track_items(conn, track_id) if i.status == "open"
         ],
+        "latest_attempt": _attempt_out(attempts[-1]) if attempts else None,
+        "errors": notebook.error_counts(conn, track_id),
     }
+
+
+def _attempt_out(attempt: notebook.Attempt) -> dict:
+    data = asdict(attempt)
+    data.pop("created_at")
+    return data
+
+
+def _error_out(error: notebook.StudyError) -> dict:
+    data = asdict(error)
+    data.pop("created_at")
+    data["reviewed"] = data.pop("reviewed_at") is not None
+    return data
+
+
+def add_attempt(conn: sqlite3.Connection, now: datetime, track_id: int, **fields) -> dict:
+    return _attempt_out(notebook.add_attempt(conn, now, track_id=track_id, **fields))
+
+
+def add_error(conn: sqlite3.Connection, now: datetime, track_id: int, **fields) -> dict:
+    optional = {k: v for k, v in fields.items() if v is not None}
+    return _error_out(notebook.add_error(conn, now, track_id=track_id, **optional))
+
+
+def update_error(conn: sqlite3.Connection, error_id: int, **changes) -> dict:
+    changes = {k: v for k, v in changes.items() if v is not None}
+    if not changes:
+        raise ValueError("nothing to update")
+    error = notebook.update_error(conn, error_id, **changes)
+    if error is None:
+        raise ValueError(f"error {error_id} not found")
+    return _error_out(error)
+
+
+def set_error_reviewed(conn: sqlite3.Connection, error_id: int, reviewed: bool, now: datetime) -> dict:
+    error = notebook.set_reviewed(conn, error_id, reviewed, now)
+    if error is None:
+        raise ValueError(f"error {error_id} not found")
+    return _error_out(error)
 
 
 def _job_out(job: jobs_repo.JobRow, tz: ZoneInfo, analysis: JobAnalysis | None = None) -> dict:
@@ -391,10 +473,15 @@ MAX_VOICE_SAMPLE = 10_000
 
 def _project_out(project: projects_repo.Project) -> dict:
     return ProjectOut(
-        id=project.id, name=project.name, idea_md=project.idea_md, status=project.status,
-        evaluation=project.evaluation, evaluated_at=project.evaluated_at, repo_url=project.repo_url,
+        id=project.id,
+        name=project.name,
+        idea_md=project.idea_md,
+        status=project.status,
+        evaluation=project.evaluation,
+        evaluated_at=project.evaluated_at,
+        repo_url=project.repo_url,
         updated_at=project.updated_at,
-    ).model_dump()  # fmt: skip
+    ).model_dump()
 
 
 def get_gap_stats(conn: sqlite3.Connection, now: datetime, days: int = 60) -> list[dict]:
@@ -448,7 +535,9 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "gaps repeat in the jobs the user cares about; list_voice_samples/add_voice_sample hold "
             "texts the user approved, to write in their voice. "
             "Study tracks (courses, certifications, books): upsert_track/list_tracks/get_track; every study "
-            "item belongs to a track, so pass track_id when creating items from a study plan."
+            "item belongs to a track, so pass track_id when creating items from a study plan. Certification "
+            "tracks also keep practice-exam scores (add_attempt) and an error notebook "
+            "(add_error, list_errors)."
         ),
     )
     state = app.state
@@ -644,6 +733,132 @@ def build_mcp(app: FastAPI) -> MCPServer:
     )
     def get_track_tool(id: int) -> TrackDetail:
         return TrackDetail(**guarded(get_track, state.conn, id, tz()))
+
+    @server.tool(
+        name="add_attempt",
+        description=(
+            "Record a practice exam on a certification track: total score and, optionally, by_domain "
+            "{code: [correct, total]} (any subset of the track's domains). Sending the same source again "
+            "updates that attempt. taken_at: YYYY-MM-DD. scaled: the 100-1000 score when the exam gives one."
+        ),
+    )
+    def add_attempt_tool(
+        track_id: int,
+        source: str,
+        taken_at: str,
+        correct: int,
+        total: int,
+        by_domain: dict[str, list[int]] | None = None,
+        scaled: int | None = None,
+        notes: str | None = None,
+    ) -> AttemptOut:
+        fields = dict(
+            source=source,
+            taken_at=taken_at,
+            correct=correct,
+            total=total,
+            by_domain=by_domain,
+            scaled=scaled,
+            notes=notes,
+        )
+        return AttemptOut(**guarded(lambda: add_attempt(state.conn, state.clock(), track_id, **fields)))
+
+    @server.tool(
+        name="list_attempts", description="Practice exams of a track, oldest first (to see the trend)."
+    )
+    def list_attempts_tool(track_id: int) -> list[AttemptOut]:
+        return [AttemptOut(**_attempt_out(a)) for a in guarded(notebook.list_attempts, state.conn, track_id)]
+
+    @server.tool(
+        name="add_error",
+        description=(
+            "Add a missed question to a certification track's error notebook. Required: origin (which exam), "
+            "task (e.g. '4.2', its domain must be one of the track's) and rule (the line to reread "
+            "before the exam). Optional: skill, scenario (1-2 lines), keywords, chosen, chosen_why, "
+            "correct_answer, others_why, error_type (knowledge, reading or trap), attempt_id."
+        ),
+    )
+    def add_error_tool(
+        track_id: int,
+        origin: str,
+        task: str,
+        rule: str,
+        attempt_id: int | None = None,
+        skill: str | None = None,
+        scenario: str | None = None,
+        keywords: str | None = None,
+        chosen: str | None = None,
+        chosen_why: str | None = None,
+        correct_answer: str | None = None,
+        others_why: str | None = None,
+        error_type: str | None = None,
+    ) -> ErrorOut:
+        fields = dict(
+            origin=origin,
+            task=task,
+            rule=rule,
+            attempt_id=attempt_id,
+            skill=skill,
+            scenario=scenario,
+            keywords=keywords,
+            chosen=chosen,
+            chosen_why=chosen_why,
+            correct_answer=correct_answer,
+            others_why=others_why,
+            error_type=error_type,
+        )
+        return ErrorOut(**guarded(lambda: add_error(state.conn, state.clock(), track_id, **fields)))
+
+    @server.tool(
+        name="update_error",
+        description="Edit an error in the notebook: pass only what changes (same fields as add_error).",
+    )
+    def update_error_tool(
+        id: int,
+        origin: str | None = None,
+        task: str | None = None,
+        rule: str | None = None,
+        attempt_id: int | None = None,
+        skill: str | None = None,
+        scenario: str | None = None,
+        keywords: str | None = None,
+        chosen: str | None = None,
+        chosen_why: str | None = None,
+        correct_answer: str | None = None,
+        others_why: str | None = None,
+        error_type: str | None = None,
+    ) -> ErrorOut:
+        changes = dict(
+            origin=origin,
+            task=task,
+            rule=rule,
+            attempt_id=attempt_id,
+            skill=skill,
+            scenario=scenario,
+            keywords=keywords,
+            chosen=chosen,
+            chosen_why=chosen_why,
+            correct_answer=correct_answer,
+            others_why=others_why,
+            error_type=error_type,
+        )
+        return ErrorOut(**guarded(lambda: update_error(state.conn, id, **changes)))
+
+    @server.tool(
+        name="list_errors",
+        description="Errors of a track by domain and task. reviewed=false: still to review. task: '4.2'.",
+    )
+    def list_errors_tool(
+        track_id: int, reviewed: bool | None = None, task: str | None = None
+    ) -> list[ErrorOut]:
+        errors = guarded(notebook.list_errors, state.conn, track_id, reviewed, task)
+        return [ErrorOut(**_error_out(e)) for e in errors]
+
+    @server.tool(
+        name="set_error_reviewed", description="Mark an error as reviewed (or not, with reviewed=false)."
+    )
+    def set_error_reviewed_tool(id: int, reviewed: bool = True) -> ErrorOut:
+        return ErrorOut(**guarded(set_error_reviewed, state.conn, id, reviewed, state.clock()))
 
     return server
 
