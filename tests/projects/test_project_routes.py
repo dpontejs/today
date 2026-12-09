@@ -54,11 +54,6 @@ def test_projects_require_session(settings: Settings):
     assert anonymous.post("/projects", data={"name": "x", "idea_md": "y"}).status_code in (302, 303)
 
 
-def test_projects_listed_under_more(client: TestClient):
-    html = client.get("/").text
-    assert 'href="/projects"' in html[html.index('class="nav-more') :]
-
-
 def test_create_project_evaluates_and_redirects(client: TestClient):
     response = create(client)
 

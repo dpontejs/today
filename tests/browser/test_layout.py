@@ -302,3 +302,24 @@ def test_evaluating_keeps_the_card_draft(server, page: Page):
         page.click("#evaluation button")
     page.locator("#evaluation .empty").wait_for()
     assert page.input_value("#cards-text") == "typed while it evaluates"
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_areas_tabs_and_language_visible(server, page: Page, size):
+    base, ids = server
+    for path in _paths(ids):
+        _open(page, base + path, size)
+        assert page.locator(".nav-area:visible").count() == 4, path
+        assert page.locator("a[href^='/lang/']:visible").count() == 1, path
+        if path in ("/", "/calendar", "/notes"):
+            assert page.locator("a[href='/calendar']:visible").count() == 1, path
+
+
+def test_going_to_today_from_a_boosted_page_loads_its_scripts(server, page: Page):
+    """hx-boost swaps only the body: through it, Today would open without capture.js and push.js."""
+    base, ids = server
+    _open(page, f"{base}/projects/{ids['board']}", PHONE)
+    page.click(".nav-area[href='/']")
+    page.wait_for_url(base + "/")
+    page.locator(".date-numeral").wait_for()
+    assert page.locator("head script[src='/static/capture.js']").count() == 1

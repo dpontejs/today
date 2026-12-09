@@ -43,12 +43,6 @@ def test_studies_require_session(settings: Settings):
         assert anonymous.request(method, path).status_code in (302, 303), path
 
 
-def test_studies_listed_under_career(client: TestClient):
-    html = client.get("/").text
-    assert 'href="/studies"' in html[html.index('class="nav-more') :]
-    assert "ESTUDOS" in client.get("/studies").text
-
-
 def test_create_track_redirects(client: TestClient):
     r = client.post(
         "/studies",

@@ -82,12 +82,6 @@ def test_jobs_require_session(settings: Settings):
     assert anonymous.post("/jobs/1/status", data={"status": "dismissed"}).status_code in (302, 303)
 
 
-def test_jobs_listed_under_more_on_the_nav(client: TestClient):
-    html = client.get("/").text
-    more = html[html.index('class="nav-more') :]
-    assert 'href="/jobs"' in more and "VAGAS" in more
-
-
 def test_review_lists_analyzed_now_jobs_scoring_70_or_more_best_first(client: TestClient):
     conn = db(client)
     add(conn, "Good", 72)
