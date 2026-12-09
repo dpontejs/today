@@ -1,6 +1,9 @@
 """SQLite connection and versioned SQL migrations (ADR 0002)."""
 
 import sqlite3
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -14,6 +17,31 @@ def connect(path: Path) -> sqlite3.Connection:
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+class PerThreadConnection(threading.local):
+    """What the app uses as its connection: each thread that touches it gets its own.
+
+    Requests run in worker threads. Sharing one `sqlite3.Connection` among them mixes up statements, results
+    and transactions. `threading.local` runs `__init__` again, with the same arguments, in each new thread."""
+
+    def __init__(self, path: Path) -> None:
+        self._conn = connect(path)
+
+    def __getattr__(self, name: str):
+        return getattr(self._conn, name)
+
+
+@contextmanager
+def transaction(conn: sqlite3.Connection) -> Iterator[None]:
+    """All or nothing, and the only writer from its first read on (IMMEDIATE): for read-then-write steps."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    conn.execute("COMMIT")
 
 
 def migrate(conn: sqlite3.Connection) -> list[str]:

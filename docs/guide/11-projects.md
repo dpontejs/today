@@ -1,4 +1,4 @@
-# 11 · Projects: is this idea worth it for me?
+# 11 · Projects: is this idea worth it for me, and what comes next?
 
 ## Concepts
 
@@ -18,6 +18,23 @@
 - **The screen starts, the conversation finishes.** Closing a project (portfolio entry, LinkedIn post) is
   iterative writing that needs the repo's code, so it lives in the `/fechar-projeto` Claude Code skill. The
   MCP tools added here (`get_gap_stats`, projects, voice samples) are the contract between the two.
+
+## Boards (feature 12)
+
+- **Bounded context.** Cards could have been `items` with an optional date. They have their own table because
+  they follow other rules: no date, no reminder, an order chosen by hand. Sharing the table would make every
+  routine query responsible for leaving cards out, which is how study items leaked into the push.
+- **Triage, then next actions.** Noticing and deciding are different moments (GTD calls them capture and
+  clarify). `inbox` takes a pasted list without questions; `next` is short and ordered, and its first card is
+  what to do now.
+- **Order as a position.** `position` only sorts; deleting leaves gaps and moving rewrites the stage. With tens
+  of cards and one user that is simpler than fractional ranks, which exist to avoid rewriting thousands of rows.
+- **Swap the smallest thing that is right.** Every board form answers with a redirect to the page, and htmx picks
+  `#board` out of it: no fragment routes, and it still works without JavaScript. `show:none` stops htmx from
+  scrolling to the target after a boosted form.
+
+MCP: `create_project(name)`, `add_cards(project_id, bodies)`, `update_card(id, stage="next", position=1)`;
+`list_notes` lets Claude move an old note into a board.
 
 ## Pitfalls
 

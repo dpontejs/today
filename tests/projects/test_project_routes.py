@@ -79,7 +79,7 @@ def test_create_project_evaluates_and_redirects(client: TestClient):
     assert "Risco de crédito no GCP" in html
 
 
-def test_create_requires_name_and_idea(client: TestClient):
+def test_create_requires_name(client: TestClient):
     response = client.post("/projects", data={"name": " ", "idea_md": "algo"})
     assert response.status_code == 422
     assert pr.list_projects(db(client)) == []
@@ -151,7 +151,7 @@ def test_reevaluate_with_too_long_idea_is_422_and_keeps_the_old_one(client: Test
     response = client.post(f"/projects/{project.id}/evaluate", data={"idea_md": "x" * 5001})
 
     assert response.status_code == 422
-    assert "Dê um nome ao projeto e descreva a ideia" in response.text
+    assert "Descreva a ideia" in response.text
     assert pr.get_project(db(client), project.id).idea_md == "Risco de crédito no GCP"
 
 

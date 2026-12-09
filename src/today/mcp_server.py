@@ -1,5 +1,5 @@
 """MCP server: items (list, create, edit, complete, reopen, delete), collected jobs and the profile they are
-analyzed against, portfolio projects and study tracks (ADR 0005, features 07, 08, 10 and 11).
+analyzed against, projects with their boards, study tracks and notes (ADR 0005, features 07, 08, 10 to 12).
 
 The tool logic lives in plain functions over a connection (easy to test); `build_mcp` wraps them as MCP tools
 and `mount_mcp` serves them at `/mcp` behind a bearer token. Stateless HTTP with JSON responses: every call
@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from today import notes as notes_repo
 from today.items.reminders import add_reminders, clean_reminders, list_reminders, replace_unsent_reminders
 from today.items.repo import Item, ItemIn, insert_item, mark_done, reopen
 from today.items.repo import delete_item as delete_row
@@ -28,6 +29,7 @@ from today.items.today import build_today
 from today.jobs import analysis_repo
 from today.jobs import repo as jobs_repo
 from today.jobs.models import JobAnalysis
+from today.projects import cards as cards_repo
 from today.projects import repo as projects_repo
 from today.projects.gaps import GapStat, gap_stats
 from today.studies import notebook
@@ -462,6 +464,24 @@ class ProjectOut(BaseModel):
     updated_at: str
 
 
+class CardOut(BaseModel):
+    id: int
+    project_id: int
+    body: str
+    stage: Literal["inbox", "next", "done"] = Field(description="inbox: noticed; next: to do, in order; done")
+
+
+class ProjectDetail(ProjectOut):
+    cards: list[CardOut] = Field(description="The board: inbox, next, done, each in order")
+
+
+class NoteOut(BaseModel):
+    id: int
+    body: str
+    pinned: bool
+    updated_at: str
+
+
 class VoiceSampleOut(BaseModel):
     id: int
     kind: str
@@ -495,7 +515,82 @@ def get_project(conn: sqlite3.Connection, project_id: int) -> dict:
     project = projects_repo.get_project(conn, project_id)
     if project is None:
         raise ValueError(f"project {project_id} not found")
-    return _project_out(project)
+    board = [_card_out(c) for c in cards_repo.list_cards(conn, project_id)]
+    return {**_project_out(project), "cards": board}
+
+
+def create_project(
+    conn: sqlite3.Connection, now: datetime, name: str, idea_md: str = "", repo_url: str | None = None
+) -> dict:
+    name, idea_md = name.strip(), idea_md.strip()
+    if not 0 < len(name) <= projects_repo.MAX_NAME or len(idea_md) > projects_repo.MAX_IDEA:
+        raise ValueError(
+            f"name must have 1 to {projects_repo.MAX_NAME} characters, idea_md up to {projects_repo.MAX_IDEA}"
+        )
+    project_id = projects_repo.create_project(conn, name, idea_md, now)
+    if repo_url:
+        projects_repo.update_project(conn, project_id, now, repo_url=repo_url)
+    return get_project(conn, project_id)
+
+
+def _card_out(card: cards_repo.Card) -> dict:
+    return {f: getattr(card, f) for f in ("id", "project_id", "body", "stage")}
+
+
+def add_cards(
+    conn: sqlite3.Connection, project_id: int, bodies: list[str], now: datetime, stage: str = "inbox"
+) -> list[dict]:
+    get_project(conn, project_id)
+    lines = cards_repo.parse_lines("\n".join(bodies))
+    return [_card_out(c) for c in cards_repo.add_cards(conn, project_id, lines, now, stage)]
+
+
+def update_card(
+    conn: sqlite3.Connection,
+    card_id: int,
+    now: datetime,
+    body: str | None = None,
+    stage: str | None = None,
+    position: int | None = None,
+) -> dict:
+    if body is None and stage is None and position is None:
+        raise ValueError("nothing to update: pass body, stage or position")
+    return _card_out(cards_repo.update_card(conn, card_id, now, body=body, stage=stage, position=position))
+
+
+def delete_card(conn: sqlite3.Connection, card_id: int) -> dict:
+    if not cards_repo.delete_card(conn, card_id):
+        raise ValueError(f"card {card_id} not found")
+    return {"deleted": card_id}
+
+
+def _note_out(note: notes_repo.Note, tz: ZoneInfo) -> dict:
+    updated_at = note.updated_at.astimezone(tz).isoformat()
+    return {"id": note.id, "body": note.body, "pinned": note.pinned, "updated_at": updated_at}
+
+
+def _note_body(body: str) -> str:
+    cleaned = notes_repo.clean_body(body)
+    if cleaned is None:
+        raise ValueError(f"body must have 1 to {notes_repo.MAX_BODY} characters")
+    return cleaned
+
+
+def create_note(conn: sqlite3.Connection, body: str, now: datetime, tz: ZoneInfo) -> dict:
+    return _note_out(notes_repo.create_note(conn, _note_body(body), now), tz)
+
+
+def update_note(conn: sqlite3.Connection, note_id: int, body: str, now: datetime, tz: ZoneInfo) -> dict:
+    note = notes_repo.update_note(conn, note_id, _note_body(body), now)
+    if note is None:
+        raise ValueError(f"note {note_id} not found")
+    return _note_out(note, tz)
+
+
+def delete_note(conn: sqlite3.Connection, note_id: int) -> dict:
+    if not notes_repo.delete_note(conn, note_id):
+        raise ValueError(f"note {note_id} not found")
+    return {"deleted": note_id}
 
 
 def update_project(
@@ -532,7 +627,10 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "and triage with update_job_status; applying is always done by the user. "
             "After each collection every new role is scored 0-100 against the user's profile "
             "(get_profile/set_profile): list_jobs(min_score=70) returns the strong ones, best first. "
-            "Portfolio projects: list_projects/get_project/update_project; get_gap_stats tells which "
+            "Projects (personal and work), each with a board of cards: create_project, list_projects, "
+            "get_project (with its cards), update_project, add_cards, update_card, delete_card. Something "
+            "noticed about a project is a card there, not an item: items are for what has a date. "
+            "Free notes: list_notes, create_note, update_note, delete_note. get_gap_stats tells which "
             "gaps repeat in the jobs the user cares about; list_voice_samples/add_voice_sample hold "
             "texts the user approved, to write in their voice. "
             "Study tracks (courses, certifications, books): upsert_track/list_tracks/get_track; every study "
@@ -658,15 +756,70 @@ def build_mcp(app: FastAPI) -> MCPServer:
 
     @server.tool(
         name="list_projects",
-        description="Portfolio projects (idea, active, done, dropped), most recently updated first.",
+        description="Projects (idea, active, done, dropped), most recently updated first, without cards.",
     )
     def list_projects_tool(status: str | None = None) -> list[ProjectOut]:
         projects = guarded(projects_repo.list_projects, state.conn, status)
         return [ProjectOut(**_project_out(p)) for p in projects]
 
-    @server.tool(name="get_project", description="One project with its idea and stored idea evaluation.")
-    def get_project_tool(id: int) -> ProjectOut:
-        return ProjectOut(**guarded(get_project, state.conn, id))
+    @server.tool(name="get_project", description="One project: board cards, idea and idea evaluation.")
+    def get_project_tool(id: int) -> ProjectDetail:
+        return ProjectDetail(**guarded(get_project, state.conn, id))
+
+    @server.tool(
+        name="create_project",
+        description=(
+            "Create a project. Only a name: an active project with an empty board. With idea_md it starts as "
+            "an idea; the user asks for its evaluation in the Projects tab. Check list_projects first."
+        ),
+    )
+    def create_project_tool(name: str, idea_md: str = "", repo_url: str | None = None) -> ProjectDetail:
+        return ProjectDetail(**guarded(create_project, state.conn, state.clock(), name, idea_md, repo_url))
+
+    @server.tool(
+        name="add_cards",
+        description=(
+            f"Add cards to the end of a project's board, one line each (up to {cards_repo.MAX_LINES} cards, "
+            f"{cards_repo.MAX_BODY} characters). stage: inbox (noticed, default), next (to do) or done."
+        ),
+    )
+    def add_cards_tool(project_id: int, bodies: list[str], stage: str = "inbox") -> list[CardOut]:
+        added = guarded(add_cards, state.conn, project_id, bodies, state.clock(), stage)
+        return [CardOut(**c) for c in added]
+
+    @server.tool(
+        name="update_card",
+        description=(
+            "Edit a card: pass only what changes. stage: inbox, next or done; a card that changes stage goes "
+            "to the end of it unless position (1 = first) is given."
+        ),
+    )
+    def update_card_tool(
+        id: int, body: str | None = None, stage: str | None = None, position: int | None = None
+    ) -> CardOut:
+        return CardOut(**guarded(update_card, state.conn, id, state.clock(), body, stage, position))
+
+    @server.tool(name="delete_card", description="Delete a card. Cannot be undone.")
+    def delete_card_tool(id: int) -> Deleted:
+        return Deleted(**guarded(delete_card, state.conn, id))
+
+    @server.tool(name="list_notes", description="The user's free notes: pinned first, then last edited.")
+    def list_notes_tool() -> list[NoteOut]:
+        return [NoteOut(**_note_out(n, tz())) for n in notes_repo.list_notes(state.conn)]
+
+    @server.tool(
+        name="create_note", description=f"Create a free note (up to {notes_repo.MAX_BODY} characters)."
+    )
+    def create_note_tool(body: str) -> NoteOut:
+        return NoteOut(**guarded(create_note, state.conn, body, state.clock(), tz()))
+
+    @server.tool(name="update_note", description="Replace the whole text of a note.")
+    def update_note_tool(id: int, body: str) -> NoteOut:
+        return NoteOut(**guarded(update_note, state.conn, id, body, state.clock(), tz()))
+
+    @server.tool(name="delete_note", description="Delete a note. Cannot be undone.")
+    def delete_note_tool(id: int) -> Deleted:
+        return Deleted(**guarded(delete_note, state.conn, id))
 
     @server.tool(
         name="update_project",

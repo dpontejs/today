@@ -10,7 +10,7 @@
   <button type="submit" class="btn-accent">{{ t("project_evaluate") }}</button>
   <p class="eyebrow htmx-indicator">{{ t("project_evaluating") }}</p>
 </form>
-<ol class="rows jobs">
+<ol class="rows jobs" id="project-list">
   {% for p in projects %}
   {% set is_selected = selected and selected.id == p.id %}
   <li class="row job-row{% if is_selected %} is-selected{% endif %}">
@@ -27,6 +27,55 @@
 <article class="job-detail" aria-labelledby="project-title">
   <p class="eyebrow">{{ t("project_status_" ~ p.status) }}{% if p.repo_url %} · {{ p.repo_url }}{% endif %}</p>
   <h2 class="job-title" id="project-title">{{ p.name }}</h2>
+  {# Every form swaps only the board, so the column keeps its scroll; board.js puts back other drafts and the focus.
+     Fields are off during a request: what is typed or clicked then would be lost with the replaced board. #}
+  <div id="board" hx-target="#board" hx-select="#board" hx-swap="outerHTML show:none" hx-push-url="false" hx-disabled-elt="#board button, #board textarea">
+    <form class="note-new" method="post" action="/projects/{{ p.id }}/cards" novalidate>
+      <label for="cards-text" class="visually-hidden">{{ t("cards_new") }}</label>
+      <textarea id="cards-text" name="text" rows="3" placeholder="{{ t('cards_placeholder') }}"
+                {% if cards_error %}aria-invalid="true" aria-describedby="cards-err"{% endif %}>{{ cards_draft }}</textarea>
+      {% if cards_error %}<p class="error" id="cards-err" role="alert">{{ t(cards_error) }}</p>{% endif %}
+      <button type="submit" class="btn-accent" id="cards-add">{{ t("cards_add") }}</button>
+    </form>
+    <div class="kanban">
+      {% for stage in stages %}
+      {% set column = cards | selectattr("stage", "equalto", stage) | list %}
+      <section aria-labelledby="stage-{{ stage }}">
+        <h3 class="section-head" id="stage-{{ stage }}"><span>{{ t("cards_stage_" ~ stage) }}</span><span>{{ column | length }}</span></h3>
+        <ol class="cards">
+          {% for c in column %}{% set url = "/projects/%d/cards/%d" % (p.id, c.id) %}{% set failed = card_error_id == c.id %}
+          <li class="card card-{{ stage }}" id="card-{{ c.id }}">
+            <p class="card-body">{{ c.body }}</p>
+            <div class="card-actions">
+              <form method="post" action="{{ url }}/move">
+                {% if stage == "inbox" %}<button class="link-button card-go" name="stage" value="next">{{ t("card_to_next") }}</button>
+                {% elif stage == "next" %}<button class="link-button card-go" name="stage" value="done">{{ t("card_to_done") }}</button>
+                <button class="link-button" name="stage" value="inbox">{{ t("card_to_inbox") }}</button>
+                {% else %}<button class="link-button" name="stage" value="next">{{ t("card_reopen") }}</button>{% endif %}
+              </form>
+              {% if stage != "done" and not loop.first %}<form method="post" action="{{ url }}/up"><button class="link-button card-up" id="card-{{ c.id }}-up" aria-label="{{ t('card_up', title=c.body) }}">↑</button></form>{% endif %}
+              <details class="card-edit"{% if failed %} open{% endif %}>
+                <summary class="link-button">{{ t("card_edit") }}</summary>
+                <form method="post" action="{{ url }}" novalidate>
+                  <textarea id="card-{{ c.id }}-text" name="body" rows="4" maxlength="{{ max_card }}" aria-label="{{ t('card_body') }}"{% if failed %} aria-invalid="true" aria-describedby="card-err"{% endif %}>{{ card_draft if failed else c.body }}</textarea>
+                  {% if failed %}<p class="error" id="card-err" role="alert">{{ t("card_invalid") }}</p>{% endif %}
+                  <button class="link-button card-go card-save">{{ t("card_save") }}</button>
+                </form>
+                <form method="post" action="{{ url }}/delete" hx-confirm="{{ t('card_delete_confirm') }}"><button class="link-button link-danger">{{ t("card_delete") }}</button></form>
+              </details>
+            </div>
+          </li>
+          {% endfor %}
+        </ol>
+        {% if not column %}<p class="empty">{{ t("cards_empty") }}</p>{% endif %}
+      </section>
+      {% endfor %}
+    </div>
+  </div>
+  {# Its own swap: an evaluation takes a minute, and the board may be in use meanwhile. #}
+  <div id="evaluation" hx-target="#evaluation" hx-select="#evaluation" hx-select-oob="#project-list" hx-swap="outerHTML show:none" hx-push-url="false">
+  <details class="study-form"{% if p.status == "idea" or show_evaluation or error %} open{% endif %}>
+    <summary class="link-button">{{ t("project_evaluation") }}</summary>
   {% if e %}
   <p class="job-verdict"><span class="job-score-big">{{ e.score }}</span> {{ e.verdict }}</p>
   {% if e.effort_note %}<p class="job-company-summary">{{ e.effort_note }}</p>{% endif %}
@@ -44,6 +93,7 @@
   </div>
   <h3 class="section-head"><span>{{ t("project_suggestions") }}</span><span>{{ e.scope_suggestions | length }}</span></h3>
   <ul class="job-list">{% for c in e.scope_suggestions %}<li>→ {{ c }}</li>{% endfor %}</ul>
+  {% elif not p.idea_md %}
   {% elif analyst_on %}
   <p class="empty">{{ t("project_pending") }}</p>
   {% else %}
@@ -56,6 +106,8 @@
     <button type="submit" class="btn-quiet"{% if not analyst_on %} disabled{% endif %}>{{ t("project_reevaluate") }}</button>
     <p class="eyebrow htmx-indicator">{{ t("project_evaluating") }}</p>
   </form>
+  </details>
+  </div>
   <form class="job-actions" method="post" action="/projects/{{ p.id }}/status">
     {% for s in ("active", "done", "dropped") %}
     <button class="{{ 'btn-accent' if s == 'active' else 'btn-quiet' }}" name="status" value="{{ s }}"{% if p.status == s %} disabled{% endif %}>{{ t("project_set_" ~ s) }}</button>
