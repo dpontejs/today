@@ -6,6 +6,8 @@ the `/fechar-projeto` Claude Code skill through MCP, not here."""
 
 import logging
 from typing import Annotated
+from urllib.parse import urlencode
+from zlib import crc32
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
@@ -18,29 +20,27 @@ from today.projects.evaluate import evaluate_idea
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_session)])
 
+TAG_COLORS = 8  # .tag-0 to .tag-7 in app.css; a tag always gets the same one
+OPEN_STATUSES = ("idea", "active")
 USER_STATUSES = ("active", "done", "dropped")
 
 
-def _render(request: Request, status_code: int = 200, selected=None, **context) -> HTMLResponse:
-    conn = request.app.state.conn
+def _render(
+    request: Request, template: str, status_code: int = 200, selected=None, **context
+) -> HTMLResponse:
+    """Every page of the area has the tabs: the open projects, plus the selected one even if closed."""
+    projects = sorted(repo.list_projects(request.app.state.conn), key=lambda p: p.id)
+    is_open = {p.id: p.status in OPEN_STATUSES for p in projects}
     return request.app.state.templates.TemplateResponse(
         request,
-        "projects.html",
+        template,
         {
-            "projects": repo.list_projects(conn),
+            "tabs": [p for p in projects if is_open[p.id] or (selected and p.id == selected.id)],
+            "closed": [p for p in projects if not is_open[p.id]],
             "selected": selected,
-            "list_url": "/projects",
-            "cards": cards.list_cards(conn, selected.id) if selected else [],
-            "stages": cards.STAGES,
-            "max_card": cards.MAX_BODY,
             "analyst_on": request.app.state.analyst is not None,
             "error": None,
             "draft": {},
-            "show_evaluation": False,
-            "cards_error": None,
-            "cards_draft": "",
-            "card_error_id": None,
-            "card_draft": "",
             **context,
         },
         status_code=status_code,
@@ -70,9 +70,16 @@ def _evaluate(request: Request, project_id: int) -> None:
         log.warning("project %s evaluation failed: %s", project_id, exc)
 
 
-@router.get("/projects", response_class=HTMLResponse)
-def projects_page(request: Request) -> HTMLResponse:
-    return _render(request)
+@router.get("/projects")
+def projects_page(request: Request) -> Response:
+    """The first open project's board; with none, the form for a new one."""
+    ids = [p.id for p in repo.list_projects(request.app.state.conn) if p.status in OPEN_STATUSES]
+    return RedirectResponse(f"/projects/{min(ids)}" if ids else "/projects/new", status_code=303)
+
+
+@router.get("/projects/new", response_class=HTMLResponse)
+def new_project(request: Request) -> HTMLResponse:
+    return _render(request, "project_new.html")
 
 
 @router.post("/projects")
@@ -81,16 +88,18 @@ def create_project(
 ) -> Response:
     name, idea_md = name.strip(), _clean(idea_md)
     if not name or len(name) > repo.MAX_NAME or len(idea_md) > repo.MAX_IDEA:
-        return _render(request, 422, error="project_invalid", draft={"name": name, "idea_md": idea_md})
+        draft = {"name": name, "idea_md": idea_md}
+        return _render(request, "project_new.html", 422, error="project_invalid", draft=draft)
     project_id = repo.create_project(request.app.state.conn, name, idea_md, request.app.state.clock())
-    if idea_md:
-        _evaluate(request, project_id)
-    return RedirectResponse(f"/projects/{project_id}", status_code=303)
+    if not idea_md:
+        return RedirectResponse(f"/projects/{project_id}", status_code=303)
+    _evaluate(request, project_id)
+    return RedirectResponse(f"/projects/{project_id}/about", status_code=303)
 
 
-@router.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_detail(request: Request, project_id: int, evaluation: str = "") -> HTMLResponse:
-    return _render(request, selected=_found(request, project_id), show_evaluation=evaluation == "1")
+@router.get("/projects/{project_id}/about", response_class=HTMLResponse)
+def about_project(request: Request, project_id: int) -> HTMLResponse:
+    return _render(request, "project_about.html", selected=_found(request, project_id))
 
 
 @router.post("/projects/{project_id}/evaluate")
@@ -98,13 +107,14 @@ def reevaluate(request: Request, project_id: int, idea_md: Annotated[str, Form()
     project = _found(request, project_id)
     idea_md = _clean(idea_md)
     if len(idea_md) > repo.MAX_IDEA or not (idea_md or project.idea_md):
+        draft = {"idea_md": idea_md}
         return _render(
-            request, 422, selected=project, error="project_idea_invalid", draft={"idea_md": idea_md}
+            request, "project_about.html", 422, selected=project, error="project_idea_invalid", draft=draft
         )
     if idea_md:
         repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), idea_md=idea_md)
     _evaluate(request, project_id)
-    return RedirectResponse(f"/projects/{project_id}?evaluation=1", status_code=303)
+    return RedirectResponse(f"/projects/{project_id}/about", status_code=303)
 
 
 @router.post("/projects/{project_id}/status")
@@ -113,10 +123,11 @@ def set_status(request: Request, project_id: int, status: Annotated[str, Form()]
     if status not in USER_STATUSES:
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(USER_STATUSES)}")
     repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), status=status)
-    return RedirectResponse(f"/projects/{project_id}", status_code=303)
+    return RedirectResponse(f"/projects/{project_id}/about", status_code=303)
 
 
 # --- board -----------------------------------------------------------------------------------------
+# `tag` in the query is the board's filter: every answer goes back to the board filtered as it was.
 
 
 def _card(request: Request, project_id: int, card_id: int) -> cards.Card:
@@ -126,51 +137,114 @@ def _card(request: Request, project_id: int, card_id: int) -> cards.Card:
     return card
 
 
-def _board(project_id: int) -> Response:
-    return RedirectResponse(f"/projects/{project_id}", status_code=303)
+def _board(project_id: int, tag: str) -> Response:
+    query = f"?{urlencode({'tag': tag})}" if tag else ""
+    return RedirectResponse(f"/projects/{project_id}{query}", status_code=303)
+
+
+def _render_board(request: Request, project: repo.Project, tag: str, status_code: int = 200, **context):
+    conn = request.app.state.conn
+    tags = cards.list_tags(conn, project.id)
+    tag = tag if tag in tags else ""  # the last card with the tag may be gone
+    board = [c for c in cards.list_cards(conn, project.id) if not tag or tag in c.tags]
+    return _render(
+        request,
+        "project_board.html",
+        status_code,
+        selected=project,
+        columns=[(stage, [c for c in board if c.stage == stage]) for stage in cards.STAGES],
+        tags=tags,
+        tag=tag,
+        query=f"?{urlencode({'tag': tag})}" if tag else "",
+        tag_color=lambda t: crc32(t.encode()) % TAG_COLORS,
+        **{"card": None, "card_draft": None, "add_error": None, "add_draft": {}, **context},
+    )
+
+
+@router.get("/projects/{project_id}", response_class=HTMLResponse)
+def project_board(request: Request, project_id: int, tag: str = "") -> HTMLResponse:
+    return _render_board(request, _found(request, project_id), tag)
 
 
 @router.post("/projects/{project_id}/cards")
-def add_cards(request: Request, project_id: int, text: Annotated[str, Form()] = "") -> Response:
+def add_cards(
+    request: Request,
+    project_id: int,
+    text: Annotated[str, Form()] = "",
+    tags: Annotated[str, Form()] = "",
+    stage: Annotated[str, Form()] = "backlog",
+    tag: str = "",
+) -> Response:
     project = _found(request, project_id)
+    _check_stage(stage)
     try:
-        bodies = cards.parse_lines(text)
+        new = [cards.NewCard(title, tags=tags.split(",")) for title in cards.parse_lines(text)]
+        cards.add_cards(request.app.state.conn, project_id, new, request.app.state.clock(), stage)
     except ValueError:
-        return _render(request, 422, selected=project, cards_error="cards_invalid", cards_draft=_clean(text))
-    cards.add_cards(request.app.state.conn, project_id, bodies, request.app.state.clock())
-    return _board(project_id)
+        draft = {"text": _clean(text), "tags": tags}
+        return _render_board(request, project, tag, 422, add_error=stage, add_draft=draft)
+    return _board(project_id, tag)
+
+
+def _check_stage(stage: str) -> None:
+    if stage not in cards.STAGES:
+        raise HTTPException(status_code=422, detail=f"stage must be one of {', '.join(cards.STAGES)}")
+
+
+@router.get("/projects/{project_id}/cards/{card_id}", response_class=HTMLResponse)
+def show_card(request: Request, project_id: int, card_id: int, tag: str = "") -> HTMLResponse:
+    return _render_board(request, _found(request, project_id), tag, card=_card(request, project_id, card_id))
 
 
 @router.post("/projects/{project_id}/cards/{card_id}")
-def edit_card(request: Request, project_id: int, card_id: int, body: Annotated[str, Form()] = "") -> Response:
+def edit_card(
+    request: Request,
+    project_id: int,
+    card_id: int,
+    title: Annotated[str, Form()] = "",
+    description: Annotated[str, Form()] = "",
+    tags: Annotated[str, Form()] = "",
+    stage: Annotated[str | None, Form()] = None,
+    tag: str = "",
+) -> Response:
+    """Save the card; with `stage` (the column buttons) it also goes to the top of that column."""
     card = _card(request, project_id, card_id)
-    body = _clean(body)
+    if stage is not None:
+        _check_stage(stage)
     try:
-        cards.update_card(request.app.state.conn, card.id, request.app.state.clock(), body=body)
+        cards.update_card(
+            request.app.state.conn,
+            card.id,
+            request.app.state.clock(),
+            title=title,
+            description=description,
+            tags=tags.split(","),
+            stage=stage,
+            position=None if stage is None else 1,
+        )
     except ValueError:
-        project = _found(request, project_id)
-        return _render(request, 422, selected=project, card_error_id=card.id, card_draft=body)
-    return _board(project_id)
+        draft = {"title": title, "description": _clean(description), "tags": tags}
+        return _render_board(request, _found(request, project_id), tag, 422, card=card, card_draft=draft)
+    return _board(project_id, tag)
 
 
 @router.post("/projects/{project_id}/cards/{card_id}/move")
 def move_card(
-    request: Request, project_id: int, card_id: int, stage: Annotated[str, Form()] = ""
+    request: Request,
+    project_id: int,
+    card_id: int,
+    stage: Annotated[str, Form()] = "",
+    after: Annotated[int, Form()] = 0,
+    tag: str = "",
 ) -> Response:
+    """Drag and drop: right below the card `after`, or at the top with 0."""
     card = _card(request, project_id, card_id)
-    if stage not in cards.STAGES:
-        raise HTTPException(status_code=422, detail=f"stage must be one of {', '.join(cards.STAGES)}")
-    cards.update_card(request.app.state.conn, card.id, request.app.state.clock(), stage=stage)
-    return _board(project_id)
-
-
-@router.post("/projects/{project_id}/cards/{card_id}/up")
-def card_up(request: Request, project_id: int, card_id: int) -> Response:
-    cards.move_up(request.app.state.conn, _card(request, project_id, card_id).id)
-    return _board(project_id)
+    _check_stage(stage)
+    cards.update_card(request.app.state.conn, card.id, request.app.state.clock(), stage=stage, after=after)
+    return _board(project_id, tag)
 
 
 @router.post("/projects/{project_id}/cards/{card_id}/delete")
-def remove_card(request: Request, project_id: int, card_id: int) -> Response:
+def remove_card(request: Request, project_id: int, card_id: int, tag: str = "") -> Response:
     cards.delete_card(request.app.state.conn, _card(request, project_id, card_id).id)
-    return _board(project_id)
+    return _board(project_id, tag)

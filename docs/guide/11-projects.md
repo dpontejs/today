@@ -24,17 +24,22 @@
 - **Bounded context.** Cards could have been `items` with an optional date. They have their own table because
   they follow other rules: no date, no reminder, an order chosen by hand. Sharing the table would make every
   routine query responsible for leaving cards out, which is how study items leaked into the push.
-- **Triage, then next actions.** Noticing and deciding are different moments (GTD calls them capture and
-  clarify). `inbox` takes a pasted list without questions; `next` is short and ordered, and its first card is
-  what to do now.
-- **Order as a position.** `position` only sorts; deleting leaves gaps and moving rewrites the stage. With tens
-  of cards and one user that is simpler than fractional ranks, which exist to avoid rewriting thousands of rows.
-- **Swap the smallest thing that is right.** Every board form answers with a redirect to the page, and htmx picks
-  `#board` out of it: no fragment routes, and it still works without JavaScript. `show:none` stops htmx from
-  scrolling to the target after a boosted form.
+- **Kanban, and why three columns.** Backlog, doing, done is the smallest board that shows work in progress. The
+  first version had "noticed" and "next" instead of "doing"; it lasted a day, because what I wanted to see was
+  what is being built now, by me or by Claude.
+- **Folksonomy or controlled vocabulary.** Free tags appear by being used; managed labels must be created first.
+  Free ones cost nothing and drift ("bug", "bugs"). Normalizing on write, offering the existing tags next to the
+  field and returning them in `get_project` keeps most of the drift away without a screen to manage them.
+- **Say where by neighbour, not by index.** Dragging sends "below card 12", not "position 3". With a tag filter on,
+  the third visible card is not the third of the column, and Claude may have moved something meanwhile.
+- **Order as a position.** `position` only sorts: new cards get one below the minimum, and moving rewrites the
+  column. With tens of cards that is simpler than fractional ranks, made to avoid rewriting thousands of rows.
+- **Swap the smallest thing that is right.** Every form answers with a redirect to the board, and htmx picks `#board`
+  or `#drawer` out of it: no fragment routes, and everything but dragging works without JavaScript. `board.js` puts
+  back what a swap would lose: scroll, focus and text not sent yet.
 
-MCP: `create_project(name)`, `add_cards(project_id, bodies)`, `update_card(id, stage="next", position=1)`;
-`list_notes` lets Claude move an old note into a board.
+MCP: `create_project(name, repo_url=…)`, `add_cards(project_id, cards=[{"title": …, "tags": […]}], stage="doing")`,
+`update_card(id, stage="done")`.
 
 ## Pitfalls
 

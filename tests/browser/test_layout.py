@@ -30,7 +30,7 @@ DESKTOPS = [(1280, 720), (1459, 991), (1920, 1080)]
 LONG = "Manage Deployment Infrastructure (1h) + Provision and Configure Resources (1h30) + Orchestration"
 
 
-def _seed(conn) -> dict[str, int]:
+def _seed(conn) -> dict:
     domains = [sr.Domain(str(i), f"Domain {i} with a fairly long official name", 25.0) for i in range(1, 5)]
     cert = sr.upsert_track(
         conn,
@@ -64,9 +64,12 @@ def _seed(conn) -> dict[str, int]:
         nb.add_error(conn, NOW, track_id=cert.id, origin="Diagnostic", task=task, rule=LONG, scenario=LONG)
     project = projects_repo.create_project(conn, "some-project", LONG * 3, NOW)
     board = projects_repo.create_project(conn, "Project with only a board", "", NOW)
-    for stage, n in (("inbox", 12), ("next", 3), ("done", 2)):
-        cards.add_cards(conn, board, [f"{stage} {i}: {LONG}" for i in range(n)] + ["x" * 120], NOW, stage)
-    return {"track": cert.id, "project": project, "board": board}
+    for stage, n in (("backlog", 12), ("doing", 3), ("done", 2)):
+        new = [cards.NewCard(f"{stage} {i}: {LONG}", tags=["api", "a longer tag"][: i % 3]) for i in range(n)]
+        cards.add_cards(conn, board, [*new, cards.NewCard("x" * 120, "Text", ["y" * 30])], NOW, stage)
+    for i in range(8):
+        projects_repo.create_project(conn, f"Another project {i}", "", NOW)
+    return {"track": cert.id, "project": project, "board": board, "conn": conn}
 
 
 @pytest.fixture(scope="module")
@@ -113,15 +116,17 @@ def _open(page: Page, url: str, size: tuple[int, int]) -> None:
     page.goto(url)
 
 
-def _paths(ids: dict[str, int]) -> list[str]:
+def _paths(ids: dict) -> list[str]:
     return [
         "/",
         "/calendar",
         "/notes",
         "/jobs",
-        "/projects",
-        f"/projects/{ids['project']}",
+        "/projects/new",
+        f"/projects/{ids['project']}/about",
         f"/projects/{ids['board']}",
+        f"/projects/{ids['board']}?tag=api",
+        f"/projects/{ids['board']}/cards/1",
         "/studies",
         f"/studies/{ids['track']}",
     ]
@@ -137,11 +142,11 @@ def test_no_page_overflows_sideways(server, page: Page, size):
 
 
 @pytest.mark.parametrize("size", [PHONE, *DESKTOPS], ids=lambda s: f"{s[0]}x{s[1]}")
-@pytest.mark.parametrize("kind", ["studies", "projects", "board"])
+@pytest.mark.parametrize("kind", ["studies", "projects"])
 def test_detail_actions_reachable(server, page: Page, size, kind):
     """Scroll every scrollable box and the page to the end: the actions must end inside the viewport."""
     base, ids = server
-    path = {"studies": "studies/{track}", "projects": "projects/{project}", "board": "projects/{board}"}[kind]
+    path = {"studies": "studies/{track}", "projects": "projects/{project}/about"}[kind]
     _open(page, f"{base}/{path.format(**ids)}", size)
     bottom, height = page.evaluate(
         """() => {
@@ -226,82 +231,151 @@ def test_second_study_item_completed_during_refresh_is_not_lost(server, page: Pa
             page.request.post(base + button.get_attribute("hx-post").replace("/done", "/reopen"))
 
 
-@pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")
-def test_moving_a_card_keeps_scroll_and_history(server, page: Page, size):
-    base, ids = server
-    _open(page, f"{base}/projects/{ids['board']}", size)
-    scroll = "() => document.querySelector('.split-detail').scrollTop + scrollY"
-    card = page.locator(".card-inbox").nth(9)
-    card_id = card.get_attribute("id")
-    button = card.locator(".card-go").first
-    button.scroll_into_view_if_needed()
-    before, entries = page.evaluate(scroll), page.evaluate("() => history.length")
-    assert before > 0
+# --- project board -----------------------------------------------------------------------------------
 
-    button.click()
-    page.locator(f"#{card_id}.card-next").wait_for()
-    assert abs(page.evaluate(scroll) - before) < 150
+
+@pytest.fixture
+def board(server, page: Page):
+    """A fresh board: backlog a..t (20), doing x, y; opened on the desktop."""
+    base, ids = server
+    conn = ids["conn"]
+    project = projects_repo.create_project(conn, "Fresh", "", NOW)
+    cards.add_cards(conn, project, [cards.NewCard(c) for c in "xy"], NOW, "doing")
+    new = [cards.NewCard(c, tags=["api"] if c in "ac" else []) for c in "abcdefghijklmnopqrst"]
+    cards.add_cards(conn, project, new, NOW)
+    _open(page, f"{base}/projects/{project}", DESKTOPS[0])
+    yield lambda stage: "".join(c.title for c in cards.list_cards(conn, project) if c.stage == stage)
+    projects_repo.update_project(conn, project, NOW, status="dropped")
+
+
+def _card(page: Page, title: str):
+    return page.locator(".card", has=page.get_by_text(title, exact=True))
+
+
+def _shown(page: Page, stage: str, expected: str) -> None:
+    """Wait for the answer of the server to be on the page, not only the dragged element."""
+    page.wait_for_function(
+        """([stage, expected]) => !document.querySelector('.htmx-request') &&
+           [...document.querySelectorAll(`#cards-${stage} .card > a`)].map(a => a.textContent).join('')
+             === expected""",
+        arg=[stage, expected],
+    )
+
+
+def test_drag_a_card_between_and_inside_columns(page: Page, board):
+    _card(page, "b").drag_to(_card(page, "y"), target_position={"x": 20, "y": 4})
+    _shown(page, "doing", "xby")
+    page.wait_for_function("() => document.querySelector('#stage-doing span').textContent === '3'")
+    assert board("doing") == "xby" and board("backlog") == "acdefghijklmnopqrst"
+
+    _card(page, "x").drag_to(page.locator("#cards-doing"), target_position={"x": 20, "y": 400})
+    _shown(page, "doing", "byx")
+    page.wait_for_timeout(200)
+    assert board("doing") == "byx"
+
+    _card(page, "y").drag_to(page.locator("#cards-done"))  # an empty column
+    _shown(page, "done", "y")
+    page.wait_for_function("() => document.querySelector('#stage-done span').textContent === '1'")
+    assert board("done") == "y"
+
+
+def test_card_goes_back_when_the_move_fails_or_is_dropped_outside(page: Page, board):
+    page.route("**/move", lambda route: route.abort())
+    _card(page, "b").drag_to(_card(page, "y"))
+    _shown(page, "doing", "xy")
+    page.unroute("**/move")
+    _card(page, "b").drag_to(page.locator(".project-tabs"))
+    _shown(page, "backlog", "abcdefghijklmnopqrst")
+    _card(page, "b").drag_to(_card(page, "x"), target_position={"x": 20, "y": 4})  # and it still works
+    page.wait_for_function("() => document.querySelector('#stage-doing span').textContent === '3'")
+    assert board("doing") == "bxy"
+
+
+def test_open_edit_and_move_a_card(page: Page, board):
+    column = "() => document.querySelector('#cards-backlog').scrollTop"
+    _card(page, "r").scroll_into_view_if_needed()
+    before, entries = page.evaluate(column), page.evaluate("() => history.length")
+    assert before > 0
+    _card(page, "r").click()
+    page.wait_for_function("() => document.activeElement.id === 'drawer-title'")
+    page.fill("#card-description", "Details")
+    page.click("#drawer [data-pick=api]")
+    assert page.input_value("#card-tags") == "api"
+    page.click("#drawer .btn-accent")
+    page.locator(".drawer").wait_for(state="detached")
+    assert _card(page, "r").locator(".tag-chip").inner_text() == "api"
+    assert abs(page.evaluate(column) - before) < 5
+    page.wait_for_function("() => document.activeElement.textContent === 'r'")
+
+    _card(page, "r").click()
+    page.click("#drawer button[value=doing]")
+    page.locator(".drawer").wait_for(state="detached")
+    _shown(page, "doing", "rxy")
     assert page.evaluate("() => history.length") == entries
 
-    page.locator(f"#{card_id} button[value=inbox]").click()
-    page.locator(f"#{card_id}.card-inbox").wait_for()
+
+def test_drafts_survive_other_actions_and_are_not_dropped_silently(page: Page, board):
+    page.click(".column-add summary >> nth=0")
+    page.fill("#add-backlog", "typed but not sent")
+    _card(page, "c").click()
+    page.fill("#card-description", "not saved")
+    _card(page, "b").drag_to(_card(page, "a"), target_position={"x": 20, "y": 4})
+    page.wait_for_function("() => document.querySelector('#cards-backlog .card > a').textContent === 'b'")
+    page.wait_for_timeout(200)
+    assert page.input_value("#add-backlog") == "typed but not sent"
+    assert page.locator("#add-backlog").is_visible()
+    assert page.input_value("#card-description") == "not saved"
+
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    assert asked and page.input_value("#card-description") == "not saved"
+    page.once("dialog", lambda d: d.accept())
+    page.click("#drawer-close")
+    page.locator(".drawer").wait_for(state="detached")
 
 
-def test_adding_a_pasted_list_and_a_rejected_one(server, page: Page):
+def test_filter_by_tag_and_add_with_it(page: Page, board):
+    page.click(".board-filter >> text=api")
+    _shown(page, "backlog", "ac")
+    page.click(".column-add summary >> nth=0")
+    page.fill("#add-backlog", "- one\n- two")
+    page.click(".column-add .btn-accent >> nth=0")
+    _shown(page, "backlog", "onetwoac")
+    assert "tag=api" in page.url
+    page.click(".board-filter >> text=/^(all|todas)$/")
+    _shown(page, "backlog", "onetwoabcdefghijklmnopqrst")
+
+    page.click(".column-add summary >> nth=0")
+    page.fill("#add-backlog", "y" * 501)
+    page.click(".column-add .btn-accent >> nth=0")
+    page.locator("#add-err").wait_for()
+    assert page.input_value("#add-backlog") == "y" * 501
+
+
+def test_phone_swipes_between_columns_and_moves_from_the_card(page: Page, board):
+    page.set_viewport_size({"width": PHONE[0], "height": PHONE[1]})
+    assert page.evaluate(
+        "() => { const c = document.querySelector('#columns'); return c.scrollWidth > c.clientWidth }"
+    )
+    _card(page, "b").click()
+    button = page.locator("#drawer button[value=done]")
+    button.scroll_into_view_if_needed()
+    button.click()  # fails if the bottom bar covers it
+    _shown(page, "done", "b")
+
+
+def test_plus_creates_a_project_and_opens_its_board(server, page: Page):
     base, ids = server
-    _open(page, f"{base}/projects/{ids['project']}", DESKTOPS[0])
-    page.fill("#cards-text", "- one\n- two")
-    page.click("#board .btn-accent")
-    page.locator(".card-inbox", has_text="two").wait_for()
-    assert page.input_value("#cards-text") == ""
-
-    page.fill("#cards-text", "y" * 501)
-    page.click("#board .btn-accent")
-    page.locator("#cards-err").wait_for()
-    assert page.input_value("#cards-text") == "y" * 501
-    assert page.locator(".card").count() == 2
-
-
-def test_board_action_keeps_drafts_and_focus(server, page: Page):
-    base, ids = server
-    _open(page, f"{base}/projects/{ids['board']}", DESKTOPS[0])
-    inbox = page.locator(".card-inbox")
-    edited, moved = (inbox.nth(i).get_attribute("id") for i in (0, 3))
-    page.fill("#cards-text", "typed but not sent")
-    page.click(f"#{edited} summary")
-    page.fill(f"#{edited} textarea", "edited but not saved")
-
-    up = page.locator(f"#{moved} .card-up")
-    for place in (2, 1):  # twice in a row from the keyboard, without finding the button again
-        if place == 2:
-            up.focus()
-        page.keyboard.press("Enter")
-        page.locator(f".card-inbox:nth-child({place + 1})#{moved}").wait_for()
-        page.wait_for_function("id => document.activeElement.closest('.card')?.id === id", arg=moved)
-
-    assert page.input_value("#cards-text") == "typed but not sent"
-    assert page.input_value(f"#{edited} textarea") == "edited but not saved"
-    assert page.locator(f"#{edited} textarea").is_visible()
-
-    page.click(f"#{edited} .card-save")  # saving closes the editor and keeps the other draft
-    page.locator(f"#{edited} .card-body", has_text="edited but not saved").wait_for()
-    assert not page.locator(f"#{edited} textarea").is_visible()
-    page.wait_for_function("() => document.querySelector('#cards-text').value === 'typed but not sent'")
-
-
-def test_evaluating_keeps_the_card_draft(server, page: Page):
-    base, ids = server
-    _open(page, f"{base}/projects/{ids['board']}", DESKTOPS[0])
-    page.fill("#cards-text", "typed while it evaluates")
-    page.click("#evaluation summary")
-    page.fill("#idea-edit", "An idea")
-    page.evaluate(
-        "() => document.querySelector('#evaluation button').disabled = false"
-    )  # no analyst in tests
-    with page.expect_response(lambda r: "evaluation=1" in r.url):
-        page.click("#evaluation button")
-    page.locator("#evaluation .empty").wait_for()
-    assert page.input_value("#cards-text") == "typed while it evaluates"
+    _open(page, f"{base}/projects/{ids['board']}", PHONE)
+    page.locator(".project-add").click()
+    page.fill("#project-name", "Brand new")
+    page.press("#project-name", "Enter")
+    tab = page.locator(".project-tabs a[aria-current=page]", has_text="Brand new")
+    tab.wait_for()
+    box = tab.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= PHONE[0], "the open project's tab is out of sight"
 
 
 @pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")

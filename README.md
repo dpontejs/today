@@ -35,7 +35,7 @@ SQLite on a Docker volume                          (ADR 0002)
 9. Jobs tab: list + detail triage on desktop (to review, interested, applied, after the move, dismissed) — [guide](docs/guide/10-jobs-tab.md)
 10. Projects: idea evaluated against my profile and the gaps that repeat in the jobs I want; closed by the `/fechar-projeto` skill — [docs/features/10-projects.md](docs/features/10-projects.md), [guide](docs/guide/11-projects.md)
 11. Studies: courses, certifications and books as tracks that own their items, with progress (S1), plus practice-exam scores per domain and an error notebook for certifications (S2) — [docs/features/11-studies.md](docs/features/11-studies.md), [guide](docs/guide/12-studies.md)
-12. Compartments: studies leave the routine (C1), a board per project (C2), navigation by area (C3) — [docs/features/12-compartments.md](docs/features/12-compartments.md)
+12. Compartments: studies leave the routine (C1), a board per project, with tabs and tags (C2, C4), navigation by area (C3) — [docs/features/12-compartments.md](docs/features/12-compartments.md)
 
 ROADMAP import from the desktop is done through Claude + MCP (slice 2).
 

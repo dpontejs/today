@@ -1,3 +1,4 @@
+import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -6,6 +7,7 @@ import pytest
 from conftest import PASSPHRASE
 from fastapi.testclient import TestClient
 
+from today import db as database
 from today.app import create_app
 from today.config import Settings
 from today.projects import cards
@@ -41,23 +43,57 @@ def board(client: TestClient) -> str:
     return client.post("/projects", data={"name": "Pathotech"}).headers["location"]
 
 
-def stage(db: sqlite3.Connection, name: str, project_id: int = 1) -> list[str]:
-    return [c.body for c in cards.list_cards(db, project_id) if c.stage == name]
+def titles(db: sqlite3.Connection, stage: str, project_id: int = 1) -> list[str]:
+    return [c.title for c in cards.list_cards(db, project_id) if c.stage == stage]
+
+
+def seed(db: sqlite3.Connection, *names: str, project: int = 1, stage: str = "backlog", tags=()) -> list[int]:
+    new = [cards.NewCard(n, tags=tags) for n in names]
+    return [c.id for c in cards.add_cards(db, project, new, NOW, stage)]
+
+
+# --- tabs ------------------------------------------------------------------------------------------
+
+
+def tabs(html: str) -> list[str]:
+    nav = re.search(r'<nav class="project-tabs".*?</nav>', html, re.S).group(0)
+    return re.findall(r">([^<>]+)</a>", nav)
+
+
+def test_projects_opens_the_first_board_or_the_new_project_form(client):
+    assert client.get("/projects").headers["location"] == "/projects/new"
+    for name in ("Pathotech", "Geral"):
+        client.post("/projects", data={"name": name})
+    assert client.get("/projects").headers["location"] == "/projects/1"
+
+
+def test_one_tab_per_open_project_and_plus_at_the_end(client, board):
+    client.post("/projects", data={"name": "Geral"})
+    assert tabs(client.get(board).text) == ["Pathotech", "Geral", "+"]
+    client.post("/projects/2/status", data={"status": "done"})
+    assert tabs(client.get(board).text) == ["Pathotech", "+"]
+    assert tabs(client.get("/projects/2").text) == ["Pathotech", "Geral", "+"]  # open it and it has its tab
+    assert 'href="/projects/2"' in client.get("/projects/new").text  # closed projects are listed there
 
 
 def test_project_with_only_a_name_is_active_and_not_evaluated(client, db, board):
+    assert board == "/projects/1"
     project = pr.get_project(db, 1)
     assert (project.name, project.status, project.evaluation) == ("Pathotech", "active", None)
     html = client.get(board).text
-    assert "ANOTADO" in html and "PRÓXIMOS" in html and "FEITO" in html
-    assert "Avaliação pendente" not in html  # nothing was asked to the analyst
+    assert html.index("BACKLOG") < html.index("EM IMPLEMENTAÇÃO") < html.index("FEITOS")
+    assert "Avaliação pendente" not in client.get(f"{board}/about").text  # nothing was asked to the analyst
 
 
 def test_evaluating_without_an_idea_is_422(client, board):
     assert client.post(f"{board}/evaluate", data={"idea_md": " "}).status_code == 422
 
 
+# --- cards -----------------------------------------------------------------------------------------
+
+
 def test_pasted_list_becomes_one_card_per_line(client, db, board):
+    seed(db, "older")
     lines = [
         "- Arena dos 3 provedores",
         "",
@@ -67,83 +103,143 @@ def test_pasted_list_becomes_one_card_per_line(client, db, board):
         "-",
         "-5% de custo",
     ]
-    pasted = "\r\n".join(lines)
-    response = client.post(f"{board}/cards", data={"text": pasted})
+    data = {"text": "\r\n".join(lines), "tags": "Cliente, #API"}
+    response = client.post(f"{board}/cards", data=data)
     assert response.status_code == 303 and response.headers["location"] == board
-    assert stage(db, "inbox") == [
+    assert titles(db, "backlog") == [
         "Arena dos 3 provedores",
         "Chave de API",
         "Histórico",
         "sem marcador",
         "-5% de custo",
+        "older",
     ]
+    assert cards.list_cards(db, 1)[0].tags == ("api", "cliente")
 
 
-@pytest.mark.parametrize("text", ["  \n ", "ok\n" + "x" * 501, "a\n" * 101])
-def test_bad_line_keeps_draft_and_creates_nothing(client, db, board, text):
-    response = client.post(f"{board}/cards", data={"text": text})
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"text": "  \n "},
+        {"text": "ok\n" + "x" * 501},
+        {"text": "a\n" * 101},
+        {"text": "ok", "tags": "t" * 31},
+        {"text": "ok", "tags": ",".join(f"t{i}" for i in range(11))},
+    ],
+)
+def test_bad_line_keeps_draft_and_creates_nothing(client, db, board, data):
+    response = client.post(f"{board}/cards", data={**data, "stage": "doing"})
     assert response.status_code == 422
-    assert text.strip() in response.text
+    assert data["text"].strip() in response.text and data.get("tags", "") in response.text
     assert cards.list_cards(db, 1) == []
 
 
-def test_moved_card_goes_to_end_of_stage(client, db, board):
-    client.post(f"{board}/cards", data={"text": "a\nb\nc"})
-    for card_id in (3, 1):
-        assert client.post(f"{board}/cards/{card_id}/move", data={"stage": "next"}).status_code == 303
-    assert (stage(db, "next"), stage(db, "inbox")) == (["c", "a"], ["b"])
-    assert client.post(f"{board}/cards/1/move", data={"stage": "doing"}).status_code == 422
+def test_card_is_created_in_the_column_of_the_button(client, db, board):
+    client.post(f"{board}/cards", data={"text": "a", "stage": "doing"})
+    assert titles(db, "doing") == ["a"]
+    assert client.post(f"{board}/cards", data={"text": "a", "stage": "next"}).status_code == 422
 
 
-def test_card_up_swaps_with_previous(client, db, board):
-    client.post(f"{board}/cards", data={"text": "a\nb\nc"})
-    client.post(f"{board}/cards/3/up")
-    assert stage(db, "inbox") == ["a", "c", "b"]
-    client.post(f"{board}/cards/1/up")  # already first: nothing changes
-    assert stage(db, "inbox") == ["a", "c", "b"]
+def test_dragged_card_goes_below_the_one_above_it(client, db, board):
+    a, b, c = seed(db, "a", "b", "c")
+    x, _ = seed(db, "x", "y", stage="doing")
+    for card, after in ((c, x), (a, 0)):
+        r = client.post(f"{board}/cards/{card}/move", data={"stage": "doing", "after": after})
+        assert r.status_code == 303
+    assert (titles(db, "doing"), titles(db, "backlog")) == (["a", "x", "c", "y"], ["b"])
+    client.post(f"{board}/cards/{a}/move", data={"stage": "doing", "after": c})  # inside the column
+    assert titles(db, "doing") == ["x", "c", "a", "y"]
+    client.post(f"{board}/cards/{a}/move", data={"stage": "doing", "after": b})  # b is elsewhere: top
+    assert titles(db, "doing") == ["a", "x", "c", "y"]
+    assert client.post(f"{board}/cards/{a}/move", data={"stage": "next"}).status_code == 422
 
 
-def test_edit_and_delete_card(client, db, board):
-    client.post(f"{board}/cards", data={"text": "a\nb"})
-    assert client.post(f"{board}/cards/1", data={"body": " <b>novo</b> "}).status_code == 303
-    assert "<b>novo</b>" not in client.get(board).text  # escaped
-    rejected = client.post(f"{board}/cards/1", data={"body": "y" * 501})
-    assert rejected.status_code == 422 and "y" * 501 in rejected.text
-    assert stage(db, "inbox") == ["<b>novo</b>", "b"]
-    assert client.post(f"{board}/cards/1/delete").status_code == 303
-    assert stage(db, "inbox") == ["b"]
+def test_edit_card_and_move_it_with_the_column_buttons(client, db, board):
+    a, _ = seed(db, "a", "b")
+    seed(db, "x", stage="doing")
+    url = f"{board}/cards/{a}"
+    assert f'action="{url}"' in client.get(url).text
+    data = {"title": " <b>novo</b> ", "description": "linha 1\r\nlinha 2", "tags": "Bug, bug, api"}
+    assert client.post(url, data=data).status_code == 303
+    card = cards.get_card(db, a)
+    assert (card.title, card.description, card.tags) == ("<b>novo</b>", "linha 1\nlinha 2", ("api", "bug"))
+    assert card.stage == "backlog" and titles(db, "backlog") == [
+        "<b>novo</b>",
+        "b",
+    ]  # saving does not move it
+    assert "<b>novo</b>" not in client.get(url).text  # escaped
+
+    client.post(url, data={"title": "a", "stage": "doing"})
+    assert titles(db, "doing") == ["a", "x"]
+    assert cards.get_card(db, a).tags == ()  # the form always sends every field
 
 
-ACTIONS = [("", {"body": "x"}), ("/move", {"stage": "next"}), ("/up", {}), ("/delete", {})]
+def test_rejected_edit_keeps_the_draft(client, db, board):
+    (a,) = seed(db, "a")
+    draft = {"title": "y" * 501, "description": "kept text", "tags": "kept-tag"}
+    response = client.post(f"{board}/cards/{a}", data=draft)
+    assert response.status_code == 422
+    assert all(value in response.text for value in draft.values())
+    assert cards.get_card(db, a).title == "a"
+
+
+def test_delete_card_takes_its_tags(client, db, board):
+    a, _ = seed(db, "a", "b", tags=["bug"])
+    assert client.post(f"{board}/cards/{a}/delete").status_code == 303
+    assert titles(db, "backlog") == ["b"]
+    assert db.execute("SELECT COUNT(*) FROM card_tags").fetchone()[0] == 1
+
+
+def test_filter_by_tag_survives_every_action(client, db, board):
+    seed(db, "com api", tags=["rate limit"])
+    (other,) = seed(db, "sem tag")
+    filtered = f"{board}?tag=rate+limit"
+    html = client.get(filtered).text
+    assert "com api" in html and "sem tag" not in html
+    assert 'value="rate limit"' in html  # a new card starts with the tag, so that it shows up
+    for action, data in (("", {"title": "x"}), ("/move", {"stage": "done"}), ("/delete", {})):
+        r = client.post(f"{board}/cards/{other}{action}?tag=rate+limit", data=data)
+        assert r.headers["location"] == filtered
+    assert "com api" in client.get(f"{board}?tag=gone").text  # unknown tag: the whole board
+
+
+def test_tags_of_other_projects_do_not_show(client, db, board):
+    client.post("/projects", data={"name": "Geral"})
+    seed(db, "a", project=2, tags=["prancheta"])
+    assert cards.list_tags(db, 1) == [] and cards.list_tags(db, 2) == ["prancheta"]
+
+
+ACTIONS = [("", {"title": "x"}), ("/move", {"stage": "doing"}), ("/delete", {})]
 
 
 @pytest.mark.parametrize(("action", "data"), ACTIONS)
 def test_card_of_another_project_is_404(client, db, board, action, data):
     other = client.post("/projects", data={"name": "Figurinha"}).headers["location"]
-    client.post(f"{board}/cards", data={"text": "a"})
+    seed(db, "a")
     assert client.post(f"{other}/cards/1{action}", data=data).status_code == 404
     assert client.post(f"{board}/cards/99{action}", data=data).status_code == 404
-    assert stage(db, "inbox") == ["a"]
+    assert client.get(f"{other}/cards/1").status_code == 404
+    assert titles(db, "backlog") == ["a"]
 
 
 def test_cards_require_session(client, db, board):
-    client.post(f"{board}/cards", data={"text": "a"})
+    seed(db, "a")
     anonymous = TestClient(client.app, base_url="https://testserver", follow_redirects=False)
     for path in ("/cards", *(f"/cards/1{action}" for action, _ in ACTIONS)):
-        response = anonymous.post(board + path, data={"text": "b", "body": "b", "stage": "done"})
+        response = anonymous.post(board + path, data={"text": "b", "title": "b", "stage": "done"})
         assert response.headers["location"].startswith("/login")
-    assert stage(db, "inbox") == ["a"]
+    assert titles(db, "backlog") == ["a"]
 
 
-def test_update_card_to_a_position(db, client, board):
-    cards.add_cards(db, 1, cards.parse_lines("a\nb\nc"), NOW)
-    cards.update_card(db, 3, NOW, position=1)
-    assert stage(db, "inbox") == ["c", "a", "b"]
-    cards.update_card(db, 3, NOW, stage="next", position=9)  # past the end: last
-    cards.update_card(db, 1, NOW, stage="next", position=1)
-    assert stage(db, "next") == ["a", "c"]
+def test_update_card_to_a_position(db, board):
+    a, b, c = seed(db, "a", "b", "c")
+    cards.update_card(db, c, NOW, position=1)
+    assert titles(db, "backlog") == ["c", "a", "b"]
+    cards.update_card(db, c, NOW, stage="doing", position=9)  # past the end: last
+    cards.update_card(db, a, NOW, stage="doing")  # no position: top
+    assert titles(db, "doing") == ["a", "c"]
     with pytest.raises(ValueError, match="position"):
-        cards.update_card(db, 1, NOW, position=0)
+        cards.update_card(db, b, NOW, position=0)
 
 
 def test_parallel_moves_keep_text_and_order(client, db, board):
@@ -151,17 +247,46 @@ def test_parallel_moves_keep_text_and_order(client, db, board):
     with ThreadPoolExecutor(4) as pool:
         for _ in range(40):
             project = pr.create_project(db, "x", "", NOW)
-            cards.add_cards(db, project, ["first", "second"], NOW, "next")
-            ids = [c.id for c in cards.add_cards(db, project, ["a", "b", "c", "d"], NOW)]
+            seed(db, "first", "second", project=project, stage="doing")
+            ids = seed(db, "a", "b", "c", "d", project=project)
             url = f"/projects/{project}/cards"
-            codes = pool.map(lambda i, url=url: client.post(f"{url}/{i}/move", data={"stage": "next"}), ids)
+            codes = pool.map(lambda i, url=url: client.post(f"{url}/{i}/move", data={"stage": "doing"}), ids)
             assert [r.status_code for r in codes] == [303] * 4
-            moved = stage(db, "next", project)
-            assert moved[:2] == ["first", "second"] and sorted(moved[2:]) == ["a", "b", "c", "d"]
+            moved = titles(db, "doing", project)
+            assert moved[4:] == ["first", "second"] and sorted(moved[:4]) == ["a", "b", "c", "d"]
 
 
-def test_evaluating_an_active_project_shows_the_result(client, db, board):
-    client.app.state.analyst = None
-    response = client.post(f"{board}/evaluate", data={"idea_md": "Arena de modelos"})
-    assert '<details class="study-form" open>' in client.get(response.headers["location"]).text
-    assert '<details class="study-form" open>' not in client.get(board).text
+def test_migration_turns_copied_notes_into_done_cards_with_tags(tmp_path, monkeypatch):
+    old = tmp_path / "migrations"
+    old.mkdir()
+    for file in database.MIGRATIONS_DIR.glob("*.sql"):
+        if file.name < "012":
+            (old / file.name).write_text(file.read_text())
+    conn = database.connect(tmp_path / "t.db")
+    with monkeypatch.context() as m:
+        m.setattr(database, "MIGRATIONS_DIR", old)
+        database.migrate(conn)
+    pr.create_project(conn, "Pathotech", "", NOW)
+    rows = [
+        (1, "Medidor: Justificar", "inbox"),
+        (2, "Prancheta: Mais cores", "next"),
+        (84, "Outro", "inbox"),
+        (85, "Novo", "next"),
+        (86, "Pronto", "done"),
+    ]
+    for i, (card_id, body, stage) in enumerate(rows):
+        conn.execute(
+            "INSERT INTO project_cards VALUES (?, 1, ?, ?, ?, '2026-12-09', '2026-12-09')",
+            (card_id, body, stage, i),
+        )
+
+    database.migrate(conn)
+
+    assert [(c.id, c.title, c.stage, c.tags) for c in cards.list_cards(conn, 1)] == [
+        (85, "Novo", "backlog", ()),
+        (1, "Justificar", "done", ("medidor",)),
+        (2, "Mais cores", "done", ("prancheta",)),
+        (84, "Outro", "done", ()),
+        (86, "Pronto", "done", ()),
+    ]
+    conn.close()

@@ -608,23 +608,33 @@ def test_mcp_creates_project_and_cards(client: TestClient):
     assert call("create_project", {"name": "Ideia", "idea_md": "algo"})["status"] == "idea"
     pid = project["id"]
 
-    added = call("add_cards", {"project_id": pid, "bodies": ["- Animação", "Uniformes trocados"]})["result"]
-    assert [(c["body"], c["stage"]) for c in added] == [
-        ("Animação", "inbox"),
-        ("Uniformes trocados", "inbox"),
+    new = [{"title": "Animação", "tags": ["Jogo"]}, {"title": "Uniformes", "description": "Escolher o time"}]
+    added = call("add_cards", {"project_id": pid, "cards": new})["result"]
+    assert [(c["title"], c["stage"], c["tags"]) for c in added] == [
+        ("Animação", "backlog", ["jogo"]),
+        ("Uniformes", "backlog", []),
     ]
-    call("add_cards", {"project_id": pid, "bodies": ["Texto explicativo"], "stage": "next"})
-    moved = call("update_card", {"id": added[1]["id"], "stage": "next", "position": 1, "body": "Uniformes"})
-    assert moved["stage"] == "next"
-    call("delete_card", {"id": added[0]["id"]})
-    board = call("get_project", {"id": pid})["cards"]
-    assert [(c["stage"], c["body"]) for c in board] == [("next", "Uniformes"), ("next", "Texto explicativo")]
+    first, second = (c["id"] for c in added)
+    call("add_cards", {"project_id": pid, "cards": [{"title": "Texto"}], "stage": "doing"})
+    moved = call("update_card", {"id": second, "stage": "doing", "position": 2, "tags": ["jogo", "ui"]})
+    assert (moved["stage"], moved["tags"]) == ("doing", ["jogo", "ui"])
+    assert moved["description"] == "Escolher o time"  # what is not passed stays
+    board = call("get_project", {"id": pid})
+    assert board["tags"] == ["jogo", "ui"]
+    assert [(c["stage"], c["title"]) for c in board["cards"]] == [
+        ("backlog", "Animação"),
+        ("doing", "Texto"),
+        ("doing", "Uniformes"),
+    ]
+    assert call("update_card", {"id": second, "tags": [], "description": ""})["tags"] == []
+    call("delete_card", {"id": first})
 
     assert fails("create_project", {"name": " "})
-    assert fails("add_cards", {"project_id": 999, "bodies": ["x"]})
-    assert fails("add_cards", {"project_id": pid, "bodies": ["x"], "stage": "doing"})
-    assert fails("add_cards", {"project_id": pid, "bodies": []})
-    assert fails("update_card", {"id": added[1]["id"]})
+    assert fails("add_cards", {"project_id": 999, "cards": [{"title": "x"}]})
+    assert fails("add_cards", {"project_id": pid, "cards": [{"title": "x"}], "stage": "inbox"})
+    assert fails("add_cards", {"project_id": pid, "cards": [{"title": " "}]})
+    assert fails("add_cards", {"project_id": pid, "cards": []})
+    assert fails("update_card", {"id": second})
     assert fails("update_card", {"id": 999, "stage": "done"})
     assert fails("delete_card", {"id": 999})
 

@@ -47,8 +47,10 @@ Dark only in the MVP: it suits the lock-screen glance, and a light theme doubles
     `--accent` left border. `--nav-h` becomes 0 and `.board` grows to a 680px reading width.
 - List + detail (`_split.html`): one column on the phone, where the detail replaces the list and shows
   `← VOLTAR`; two columns (2fr | 3fr) on desktop.
-- Project board: columns NOTED · NEXT · DONE side by side when each gets 200px, stacked otherwise; the first card
-  of NEXT is in `--accent`, as the next item on Today.
+- Projects: a tab per project with `+` at the end, a row of tag filters, then three columns. Desktop: columns fill
+  the viewport and scroll on their own; the open card is a 440px panel on the right. Phone: columns are 86% wide and
+  swipe sideways; the open card takes the whole screen.
+- Tag chips are the one place with more colors: eight hues (`.tag-0` to `.tag-7`), always the same one for a tag.
 
 ## Icon and notifications
 

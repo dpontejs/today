@@ -59,7 +59,7 @@ def test_create_project_evaluates_and_redirects(client: TestClient):
 
     assert response.status_code == 303
     (project,) = pr.list_projects(db(client))
-    assert response.headers["location"] == f"/projects/{project.id}"
+    assert response.headers["location"] == f"/projects/{project.id}/about"
     html = client.get(response.headers["location"]).text
     for text in (
         "Vale a pena (1).",
@@ -83,7 +83,7 @@ def test_create_requires_name(client: TestClient):
 def test_idea_is_escaped(client: TestClient):
     create(client, idea="<script>alert(1)</script>")
     (project,) = pr.list_projects(db(client))
-    assert "<script>alert(1)</script>" not in client.get(f"/projects/{project.id}").text
+    assert "<script>alert(1)</script>" not in client.get(f"/projects/{project.id}/about").text
 
 
 def test_analyst_unavailable_keeps_project_with_pending_evaluation(client: TestClient):
@@ -111,7 +111,7 @@ def test_reevaluate_replaces_evaluation_and_idea(client: TestClient):
     response = client.post(f"/projects/{project.id}/evaluate", data={"idea_md": "Nova versão da ideia"})
 
     assert response.status_code == 303
-    html = client.get(f"/projects/{project.id}").text
+    html = client.get(f"/projects/{project.id}/about").text
     assert "Vale a pena (2)." in html and "Nova versão da ideia" in html
 
 
@@ -154,5 +154,5 @@ def test_projects_page_lets_htmx_swap_validation_errors():
     """Under hx-boost, htmx 2 drops 4xx answers unless responseHandling swaps 422 (as notes.html does)."""
     from pathlib import Path
 
-    template = (Path(__file__).parents[2] / "src/today/templates/projects.html").read_text()
+    template = (Path(__file__).parents[2] / "src/today/templates/_projects_base.html").read_text()
     assert '"code":"422","swap":true' in template.replace(" ", "")

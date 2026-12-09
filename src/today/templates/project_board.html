@@ -1,0 +1,68 @@
+{% extends "_projects_base.html" %}
+{% macro chip(name) %}<span class="tag-chip tag-{{ tag_color(name) }}">{{ name }}</span>{% endmacro %}
+{% macro picks(field) %}{% if tags %}<div class="tag-picks">{% for name in tags %}<button type="button" class="tag-chip tag-{{ tag_color(name) }}" data-pick="{{ name }}" data-field="{{ field }}">{{ name }}</button>{% endfor %}</div>{% endif %}{% endmacro %}
+{% block project %}{% set p = selected %}{% set base = "/projects/%d" % p.id %}
+<h1 class="visually-hidden">{{ p.name }}</h1>
+{# Two swaps: what happens on the board leaves the open card alone; what happens in the card refreshes both.
+   board.js drags cards and puts back drafts, scroll and focus after a swap. #}
+<div id="board" hx-target="#board" hx-select="#board" hx-swap="outerHTML show:none" hx-push-url="false" hx-disabled-elt="#board button, #board textarea, #board input">
+  <div class="board-filter" id="board-filter" data-scroll hx-target="body" hx-select="unset" hx-swap="innerHTML" hx-push-url="true" hx-disabled-elt="unset">
+    {% if tags %}<a class="tag-chip" href="{{ base }}"{% if not tag %} aria-current="true"{% endif %}>{{ t("tags_all") }}</a>{% endif %}
+    {% for name in tags %}<a class="tag-chip tag-{{ tag_color(name) }}" href="{{ base }}?{{ {'tag': name} | urlencode }}"{% if tag == name %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+    <a class="link-button board-about" href="{{ base }}/about">{{ t("project_about") }}</a>
+  </div>
+  <div class="columns" id="columns" data-scroll>
+    {% for stage, column in columns %}
+    <section class="column" aria-labelledby="stage-{{ stage }}">
+      <h2 class="column-head" id="stage-{{ stage }}">{{ t("cards_stage_" ~ stage) }} <span>{{ column | length }}</span></h2>
+      {% set failed = add_error == stage %}
+      <details class="column-add"{% if failed %} open{% endif %}>
+        <summary aria-label="{{ t('cards_add_to', stage=t('cards_stage_' ~ stage)) }}">+</summary>
+        <form method="post" action="{{ base }}/cards{{ query }}" novalidate>
+          <input type="hidden" name="stage" value="{{ stage }}">
+          <textarea id="add-{{ stage }}" name="text" rows="3" aria-label="{{ t('cards_new') }}" placeholder="{{ t('cards_placeholder') }}"{% if failed %} aria-invalid="true" aria-describedby="add-err"{% endif %}>{{ add_draft.text if failed }}</textarea>
+          <input id="add-{{ stage }}-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" aria-label="{{ t('card_tags') }}" placeholder="{{ t('card_tags') }}" value="{{ add_draft.tags if failed else tag }}">
+          {{ picks("add-" ~ stage ~ "-tags") }}
+          {% if failed %}<p class="error" id="add-err" role="alert">{{ t("cards_invalid") }}</p>{% endif %}
+          <button class="btn-accent">{{ t("cards_add") }}</button>
+        </form>
+      </details>
+      <ol class="cards" id="cards-{{ stage }}" data-stage="{{ stage }}" data-scroll>
+        {% for c in column %}
+        <li class="card" id="card-{{ c.id }}" data-card="{{ c.id }}" data-move="{{ base }}/cards/{{ c.id }}/move{{ query }}" draggable="true">
+          <a id="card-{{ c.id }}-open" href="{{ base }}/cards/{{ c.id }}{{ query }}" draggable="false" hx-target="#drawer" hx-select="#drawer">{{ c.title }}</a>
+          <p class="card-foot">{% for name in c.tags %}{{ chip(name) }}{% endfor %}<span class="card-number">{% if c.description %}<span title="{{ t('card_description') }}">≡</span> {% endif %}#{{ c.id }}</span></p>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+    {% endfor %}
+  </div>
+</div>
+<div id="drawer" data-confirm="{{ t('card_discard_confirm') }}" hx-target="#board" hx-select="#board" hx-select-oob="#drawer" hx-swap="outerHTML show:none" hx-push-url="false">
+  {% if card %}{% set url = "%s/cards/%d" % (base, card.id) %}{% set d = card_draft %}
+  <aside class="drawer" role="dialog" aria-labelledby="drawer-title" data-card="{{ card.id }}">
+    <header>
+      <h2 id="drawer-title" tabindex="-1">#{{ card.id }} · {{ t("cards_stage_" ~ card.stage) }}</h2>
+      <a class="drawer-close" id="drawer-close" href="{{ base }}{{ query }}" hx-target="#drawer" hx-select="#drawer" hx-select-oob="unset" aria-label="{{ t('card_close') }}">✕</a>
+    </header>
+    <form method="post" action="{{ url }}{{ query }}" novalidate hx-disabled-elt="#drawer button, #drawer textarea, #drawer input">
+      <label for="card-title">{{ t("card_title") }}</label>
+      <textarea id="card-title" name="title" rows="3" maxlength="500"{% if d %} aria-invalid="true" aria-describedby="card-err"{% endif %}>{{ d.title if d else card.title }}</textarea>
+      <label for="card-description">{{ t("card_description") }}</label>
+      <textarea id="card-description" name="description" rows="8" maxlength="5000">{{ d.description if d else card.description }}</textarea>
+      <label for="card-tags">{{ t("card_tags") }}</label>
+      <input id="card-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" value="{{ d.tags if d else card.tags | join(', ') }}">
+      {{ picks("card-tags") }}
+      {% if d %}<p class="error" id="card-err" role="alert">{{ t("card_invalid") }}</p>{% endif %}
+      <button class="btn-accent">{{ t("card_save") }}</button>
+      <p class="drawer-move" id="drawer-move">{{ t("card_save_and_move") }}</p>
+      <div class="drawer-stages" role="group" aria-labelledby="drawer-move">
+        {% for stage, _ in columns %}<button class="btn-quiet" name="stage" value="{{ stage }}">{{ t("card_to_top") if stage == card.stage else t("cards_stage_" ~ stage) }}</button>{% endfor %}
+      </div>
+    </form>
+    <form method="post" action="{{ url }}/delete{{ query }}" hx-confirm="{{ t('card_delete_confirm') }}"><button class="link-button link-danger">{{ t("card_delete") }}</button></form>
+  </aside>
+  {% endif %}
+</div>
+{% endblock %}

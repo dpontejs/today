@@ -1,38 +1,131 @@
-// Project board: every form answer replaces #board. Put back what was typed elsewhere in it, and the focus.
+// Project board: drag cards, pick tags, and keep drafts, scroll and focus when htmx replaces #board or #drawer.
 // Loaded by base.html because hx-boost swaps only the body: scripts in a page's own head would be missed.
 (() => {
+  const FIELDS = "textarea, input[type=text]";
+  const byId = (id) => document.getElementById(id);
+  const isDirty = (field) => field.value !== field.defaultValue;
+  const isOurs = (target) => target?.id === "board" || target?.id === "drawer";
+
+  // --- swaps
   let kept = null;
+
+  document.addEventListener("htmx:beforeRequest", (event) => {
+    const drawer = byId("drawer");
+    // Opening another card or closing this one throws the drawer away.
+    if (event.detail.target?.id !== "drawer" || !drawer) return;
+    if ([...drawer.querySelectorAll(FIELDS)].some(isDirty) && !confirm(drawer.dataset.confirm)) event.preventDefault();
+  });
 
   document.addEventListener("htmx:beforeSwap", (event) => {
     const { target, shouldSwap, requestConfig } = event.detail;
-    if (target.id !== "board" || !shouldSwap) return;
-    const form = requestConfig.elt;
+    if (!isOurs(target) || !shouldSwap) return;
+    const source = requestConfig.elt;
     kept = {
-      drafts: [...target.querySelectorAll("textarea")]
-        .filter((area) => area.form !== form && area.value !== area.defaultValue)
-        .map((area) => [area.id, area.value]),
-      button: requestConfig.triggeringEvent?.submitter?.id,
-      card: form.closest(".card")?.id,
+      // From the document, not the target: a form in the drawer also replaces the board.
+      scrolls: [...document.querySelectorAll("[data-scroll]")].map((el) => [el.id, el.scrollLeft, el.scrollTop]),
+      drafts: [...target.querySelectorAll(FIELDS)]
+        .filter((field) => field.form !== source && isDirty(field))
+        .map((field) => [field.id, field.value]),
+      card: source.closest("[data-card]")?.dataset.card,
     };
   });
 
+  const restoreScroll = () => {
+    for (const [id, left, top] of kept?.scrolls ?? []) byId(id)?.scrollTo({ left, top, behavior: "instant" });
+  };
+  document.addEventListener("htmx:afterSwap", restoreScroll);
+
   document.addEventListener("htmx:afterSettle", () => {
     if (!kept) return;
-    const { drafts, button, card } = kept;
+    restoreScroll();
+    const { drafts, card } = kept;
     kept = null;
     for (const [id, value] of drafts) {
-      const area = document.getElementById(id);
-      if (!area) continue;
-      area.value = value;
-      const editor = area.closest("details");
-      if (editor) editor.open = true;
+      const field = byId(id);
+      if (!field) continue;
+      field.value = value;
+      const form = field.closest("details");
+      if (form) form.open = true;
     }
-    if (document.activeElement !== document.body) return;
-    // The button may be gone (first card, other stage, deleted): then the card, then the add button.
-    const candidates = [`[id="${button}"]`, `[id="${card}"] button`, "#cards-add"];
-    for (const selector of candidates) {
-      document.querySelector(selector)?.focus({ preventScroll: true }); // a hidden button does not take it
-      if (document.activeElement !== document.body) return;
-    }
+    if (byId("drawer-title") && !byId("drawer").contains(document.activeElement)) byId("drawer-title").focus();
+    else if (document.activeElement === document.body) byId(`card-${card}-open`)?.focus({ preventScroll: true });
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") byId("drawer-close")?.click();
+  });
+
+  // --- tags: a click on an existing tag adds it to the field or takes it out
+  document.addEventListener("click", (event) => {
+    const pick = event.target.closest("[data-pick]");
+    if (!pick) return;
+    const field = byId(pick.dataset.field);
+    const tags = field.value.split(",").map((tag) => tag.trim()).filter(Boolean);
+    const rest = tags.filter((tag) => tag.toLowerCase() !== pick.dataset.pick);
+    field.value = (rest.length < tags.length ? rest : [...tags, pick.dataset.pick]).join(", ");
+  });
+
+  // --- the open project's tab may be off to the side
+  const showTab = () => document.querySelector(".project-tabs [aria-current]")?.scrollIntoView({ block: "nearest", inline: "center" });
+  document.addEventListener("DOMContentLoaded", showTab);
+  document.addEventListener("htmx:afterSwap", (event) => isOurs(event.detail.target) || showTab());
+
+  // --- drag and drop (mouse; on the phone the open card has a button per column)
+  let dragged = null;
+  let home = null; // where it was: [list, next card]
+  let sending = false;
+
+  const goHome = () => home && home[0].insertBefore(dragged, home[1]);
+
+  document.addEventListener("dragstart", (event) => {
+    const card = event.target.closest?.(".card");
+    if (!card) return;
+    if (sending) return event.preventDefault(); // the answer is about to replace this card
+    dragged = card;
+    home = [card.parentElement, card.nextElementSibling];
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", card.id);
+    requestAnimationFrame(() => card.classList.add("is-dragged"));
+  });
+
+  document.addEventListener("dragover", (event) => {
+    const list = dragged && event.target.closest?.(".column")?.querySelector(".cards");
+    if (!list) return;
+    event.preventDefault();
+    const next = [...list.children].find((card) => {
+      const box = card.getBoundingClientRect();
+      return card !== dragged && event.clientY < box.top + box.height / 2;
+    });
+    if (dragged.parentElement !== list || dragged.nextElementSibling !== (next ?? null)) list.insertBefore(dragged, next ?? null);
+  });
+
+  document.addEventListener("drop", (event) => {
+    if (!dragged || !event.target.closest?.(".column")) return;
+    event.preventDefault();
+    const [list, next] = home;
+    if (dragged.parentElement === list && dragged.nextElementSibling === next) return;
+    sending = true;
+    htmx.ajax("POST", dragged.dataset.move, {
+      source: "#board",
+      target: "#board",
+      select: "#board",
+      swap: "outerHTML show:none",
+      values: { stage: dragged.parentElement.dataset.stage, after: dragged.previousElementSibling?.dataset.card ?? 0 },
+    });
+  });
+
+  document.addEventListener("dragend", () => {
+    if (!dragged) return;
+    dragged.classList.remove("is-dragged");
+    if (sending) return;
+    goHome(); // dropped outside the board, or cancelled
+    dragged = home = null;
+  });
+
+  document.addEventListener("htmx:afterRequest", (event) => {
+    if (!sending || !event.detail.requestConfig.path.includes("/move")) return;
+    if (!event.detail.successful) goHome();
+    sending = false;
+    dragged = home = null;
   });
 })();
