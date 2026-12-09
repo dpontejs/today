@@ -65,7 +65,8 @@ for one person).
   without `#`, up to 10 per card), chosen over a managed list of labels because one person and Claude create them
   while working. `?tag=` filters the board and every action keeps the filter.
 - A card created or moved without a place goes to the top. Dragging sends `POST …/move` with `stage` and `after`
-  (the card above, 0 = top), which is right even with the board filtered. On the phone the open card has one button
+  (the card above, 0 = top), which is right even with the board filtered. Saving an open card writes only the fields
+  that were edited, so it never undoes what Claude changed meanwhile. On the phone the open card has one button
   per column. `GET …/cards/{cid}` is the board with the card open.
 - Migration 012: cards 1 to 84 (copied from notes) become `done`; "Medidor:" and "Prancheta:" become tags.
 - MCP: `add_cards(project_id, cards=[{title, description, tags}], stage)`, `update_card(id, title, description, tags,

@@ -336,6 +336,84 @@ def test_drafts_survive_other_actions_and_are_not_dropped_silently(page: Page, b
     page.locator(".drawer").wait_for(state="detached")
 
 
+def test_card_refused_by_the_server_goes_back(page: Page, board):
+    def refuse(status: int):
+        return lambda route: route.fulfill(status=status, body="no")
+
+    for status in (404, 500):
+        page.route("**/move", refuse(status))
+        _card(page, "b").drag_to(_card(page, "y"))
+        _shown(page, "doing", "xy")
+        _shown(page, "backlog", "abcdefghijklmnopqrst")
+        page.unroute("**/move")
+
+
+def test_text_refused_by_the_server_is_still_a_draft(page: Page, board):
+    page.click(".column-add summary >> nth=0")
+    page.fill("#add-backlog", "y" * 501)
+    page.click(".column-add .btn-accent >> nth=0")
+    page.locator("#add-err").wait_for()
+    _card(page, "b").drag_to(_card(page, "a"), target_position={"x": 20, "y": 4})
+    page.wait_for_function("() => document.querySelector('#cards-backlog .card > a').textContent === 'b'")
+    page.locator("#add-err").wait_for(state="detached")
+    page.wait_for_timeout(200)
+    assert page.input_value("#add-backlog") == "y" * 501
+    page.fill("#add-backlog", "")
+
+    _card(page, "c").click()
+    page.fill("#card-description", "long text")
+    page.fill("#card-tags", "t" * 31)
+    page.click("#drawer .btn-accent")
+    page.locator("#card-err").wait_for()
+    asked = []
+    page.once("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(200)
+    assert asked and page.input_value("#card-description") == "long text"
+
+
+def test_filter_and_tabs_ask_before_dropping_text(page: Page, board):
+    _card(page, "c").click()
+    page.fill("#card-description", "not saved")
+    for link in (".board-filter >> text=api", ".project-tabs a >> nth=0", ".nav-area[href='/studies']"):
+        asked = []
+        page.once("dialog", lambda d, asked=asked: (asked.append(d.type), d.dismiss()))
+        page.click(link, no_wait_after=True)
+        page.wait_for_timeout(300)
+        assert asked, link
+        assert page.input_value("#card-description") == "not saved"
+
+
+def test_back_button_shows_the_board_as_it_is(page: Page, board):
+    page.click(".board-filter >> text=api")
+    _shown(page, "backlog", "ac")
+    _card(page, "a").drag_to(page.locator("#cards-done"))
+    page.wait_for_function("() => document.querySelector('#stage-done span').textContent === '1'")
+    page.go_back()
+    _shown(page, "backlog", "bcdefghijklmnopqrst")
+    _shown(page, "done", "a")
+
+
+def test_late_evaluation_does_not_replace_the_page_in_use(server, page: Page, board):
+    held = []
+    page.route("**/evaluate", lambda route: held.append(route))
+    board_url = page.url
+    page.click(".board-about")
+    page.fill("#idea-edit", "An idea")
+    page.evaluate("() => document.querySelector('#idea-edit').form.querySelector('button').disabled = false")
+    page.click(".project-page form[action$=evaluate] button")
+    page.click(".project-page > .link-button")
+    page.locator("#board").wait_for()
+    page.click(".column-add summary >> nth=0")
+    page.fill("#add-backlog", "typed while it evaluates")
+    with page.expect_response(lambda r: r.url.endswith("/about")):
+        held[0].continue_()
+    page.wait_for_timeout(300)
+    page.unroute("**/evaluate")
+    assert page.url == board_url
+    assert page.input_value("#add-backlog") == "typed while it evaluates"
+
+
 def test_filter_by_tag_and_add_with_it(page: Page, board):
     page.click(".board-filter >> text=api")
     _shown(page, "backlog", "ac")

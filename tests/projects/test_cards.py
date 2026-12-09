@@ -174,6 +174,22 @@ def test_edit_card_and_move_it_with_the_column_buttons(client, db, board):
     assert cards.get_card(db, a).tags == ()  # the form always sends every field
 
 
+def test_saving_an_open_card_keeps_what_claude_changed_meanwhile(client, db, board):
+    (a,) = seed(db, "a", tags=["old"])
+    cards.update_card(db, a, NOW, description="line 1\nline 2")
+    opened = {"was_title": "a", "was_description": "line 1\r\nline 2", "was_tags": "old"}
+    form = {"title": "a", "description": "line 1\r\nline 2", "tags": "old", **opened}
+    cards.update_card(db, a, NOW, description="PR link", tags=["new"])
+
+    client.post(f"{board}/cards/{a}", data={**form, "stage": "doing"})  # only the column was touched
+    card = cards.get_card(db, a)
+    assert (card.stage, card.description, card.tags) == ("doing", "PR link", ("new",))
+
+    client.post(f"{board}/cards/{a}", data={**form, "title": "b", "tags": ""})  # title and tags were
+    card = cards.get_card(db, a)
+    assert (card.title, card.description, card.tags) == ("b", "PR link", ())
+
+
 def test_rejected_edit_keeps_the_draft(client, db, board):
     (a,) = seed(db, "a")
     draft = {"title": "y" * 501, "description": "kept text", "tags": "kept-tag"}
@@ -271,8 +287,9 @@ def test_migration_turns_copied_notes_into_done_cards_with_tags(tmp_path, monkey
         (1, "Medidor: Justificar", "inbox"),
         (2, "Prancheta: Mais cores", "next"),
         (84, "Outro", "inbox"),
-        (85, "Novo", "next"),
-        (86, "Pronto", "done"),
+        (85, "Anotado", "inbox"),
+        (86, "Próximo", "next"),
+        (87, "Pronto", "done"),
     ]
     for i, (card_id, body, stage) in enumerate(rows):
         conn.execute(
@@ -283,10 +300,11 @@ def test_migration_turns_copied_notes_into_done_cards_with_tags(tmp_path, monkey
     database.migrate(conn)
 
     assert [(c.id, c.title, c.stage, c.tags) for c in cards.list_cards(conn, 1)] == [
-        (85, "Novo", "backlog", ()),
-        (1, "Justificar", "done", ("medidor",)),
+        (86, "Próximo", "backlog", ()),  # what was next stays above what was only noted
+        (85, "Anotado", "backlog", ()),
         (2, "Mais cores", "done", ("prancheta",)),
+        (1, "Justificar", "done", ("medidor",)),
         (84, "Outro", "done", ()),
-        (86, "Pronto", "done", ()),
+        (87, "Pronto", "done", ()),
     ]
     conn.close()

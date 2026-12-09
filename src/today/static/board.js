@@ -3,20 +3,25 @@
 (() => {
   const FIELDS = "textarea, input[type=text]";
   const byId = (id) => document.getElementById(id);
-  const isDirty = (field) => field.value !== field.defaultValue;
+  // data-draft: refused by the server, which sent it back as the field's own value.
+  const isDirty = (field) => field.value !== field.defaultValue || ("draft" in field.dataset && field.value !== "");
+  const hasDrafts = (...ids) => ids.some((id) => [...(byId(id)?.querySelectorAll(FIELDS) ?? [])].some(isDirty));
   const isOurs = (target) => target?.id === "board" || target?.id === "drawer";
 
   // --- swaps
   let kept = null;
 
+  // Opening or closing a card replaces the drawer; a tab, a filter or ABOUT replaces the whole page.
   document.addEventListener("htmx:beforeRequest", (event) => {
-    const drawer = byId("drawer");
-    // Opening another card or closing this one throws the drawer away.
-    if (event.detail.target?.id !== "drawer" || !drawer) return;
-    if ([...drawer.querySelectorAll(FIELDS)].some(isDirty) && !confirm(drawer.dataset.confirm)) event.preventDefault();
+    const { target } = event.detail;
+    const loses = target === document.body ? hasDrafts("board", "drawer") : target?.id === "drawer" && hasDrafts("drawer");
+    if (loses && !confirm(byId("drawer").dataset.confirm)) event.preventDefault();
   });
+  window.addEventListener("beforeunload", (event) => hasDrafts("board", "drawer") && event.preventDefault());
 
   document.addEventListener("htmx:beforeSwap", (event) => {
+    // A late answer (an evaluation takes a minute) to a form of a page that is not open any more.
+    if (event.detail.target === document.body && !event.detail.requestConfig.elt.isConnected) event.detail.shouldSwap = false;
     const { target, shouldSwap, requestConfig } = event.detail;
     if (!isOurs(target) || !shouldSwap) return;
     const source = requestConfig.elt;

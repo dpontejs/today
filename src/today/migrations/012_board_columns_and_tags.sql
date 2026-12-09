@@ -12,9 +12,10 @@ CREATE TABLE project_cards_new (
 );
 
 -- Cards 1 to 84 were copied from old notes, and the owner asked for them to start as done.
+-- What was in "next" stays above what was only noted.
 INSERT INTO project_cards_new (id, project_id, title, stage, position, created_at, updated_at)
 SELECT id, project_id, body, CASE WHEN stage = 'done' OR id <= 84 THEN 'done' ELSE 'backlog' END,
-       position, created_at, updated_at
+       CASE WHEN stage = 'next' THEN position - 100000 ELSE position END, created_at, updated_at
 FROM project_cards;
 
 DROP TABLE project_cards;

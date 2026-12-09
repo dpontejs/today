@@ -20,8 +20,8 @@
         <summary aria-label="{{ t('cards_add_to', stage=t('cards_stage_' ~ stage)) }}">+</summary>
         <form method="post" action="{{ base }}/cards{{ query }}" novalidate>
           <input type="hidden" name="stage" value="{{ stage }}">
-          <textarea id="add-{{ stage }}" name="text" rows="3" aria-label="{{ t('cards_new') }}" placeholder="{{ t('cards_placeholder') }}"{% if failed %} aria-invalid="true" aria-describedby="add-err"{% endif %}>{{ add_draft.text if failed }}</textarea>
-          <input id="add-{{ stage }}-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" aria-label="{{ t('card_tags') }}" placeholder="{{ t('card_tags') }}" value="{{ add_draft.tags if failed else tag }}">
+          <textarea id="add-{{ stage }}" name="text" rows="3" aria-label="{{ t('cards_new') }}" placeholder="{{ t('cards_placeholder') }}"{% if failed %} data-draft aria-invalid="true" aria-describedby="add-err"{% endif %}>{{ add_draft.text if failed }}</textarea>
+          <input id="add-{{ stage }}-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" aria-label="{{ t('card_tags') }}" placeholder="{{ t('card_tags') }}" value="{{ add_draft.tags if failed else tag }}"{% if failed %} data-draft{% endif %}>
           {{ picks("add-" ~ stage ~ "-tags") }}
           {% if failed %}<p class="error" id="add-err" role="alert">{{ t("cards_invalid") }}</p>{% endif %}
           <button class="btn-accent">{{ t("cards_add") }}</button>
@@ -47,12 +47,14 @@
       <a class="drawer-close" id="drawer-close" href="{{ base }}{{ query }}" hx-target="#drawer" hx-select="#drawer" hx-select-oob="unset" aria-label="{{ t('card_close') }}">✕</a>
     </header>
     <form method="post" action="{{ url }}{{ query }}" novalidate hx-disabled-elt="#drawer button, #drawer textarea, #drawer input">
+      {% set was = d if d and d.was_title is defined else {"was_title": card.title, "was_description": card.description, "was_tags": card.tags | join(", ")} %}
+      {% for name, value in was.items() if name.startswith("was_") %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <label for="card-title">{{ t("card_title") }}</label>
-      <textarea id="card-title" name="title" rows="3" maxlength="500"{% if d %} aria-invalid="true" aria-describedby="card-err"{% endif %}>{{ d.title if d else card.title }}</textarea>
+      <textarea id="card-title" name="title" rows="3" maxlength="500"{% if d %} data-draft aria-invalid="true" aria-describedby="card-err"{% endif %}>{{ d.title if d else card.title }}</textarea>
       <label for="card-description">{{ t("card_description") }}</label>
-      <textarea id="card-description" name="description" rows="8" maxlength="5000">{{ d.description if d else card.description }}</textarea>
+      <textarea id="card-description" name="description" rows="8" maxlength="5000"{% if d %} data-draft{% endif %}>{{ d.description if d else card.description }}</textarea>
       <label for="card-tags">{{ t("card_tags") }}</label>
-      <input id="card-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" value="{{ d.tags if d else card.tags | join(', ') }}">
+      <input id="card-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" value="{{ d.tags if d else card.tags | join(', ') }}"{% if d %} data-draft{% endif %}>
       {{ picks("card-tags") }}
       {% if d %}<p class="error" id="card-err" role="alert">{{ t("card_invalid") }}</p>{% endif %}
       <button class="btn-accent">{{ t("card_save") }}</button>

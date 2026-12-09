@@ -204,26 +204,36 @@ def edit_card(
     title: Annotated[str, Form()] = "",
     description: Annotated[str, Form()] = "",
     tags: Annotated[str, Form()] = "",
+    was_title: Annotated[str | None, Form()] = None,
+    was_description: Annotated[str, Form()] = "",
+    was_tags: Annotated[str, Form()] = "",
     stage: Annotated[str | None, Form()] = None,
     tag: str = "",
 ) -> Response:
-    """Save the card; with `stage` (the column buttons) it also goes to the top of that column."""
+    """Save the card; with `stage` (the column buttons) it also goes to the top of that column.
+
+    `was_*` is the card as it was opened: a field equal to it was not edited and is not written, because
+    Claude may have changed it through MCP while the card was open."""
     card = _card(request, project_id, card_id)
     if stage is not None:
         _check_stage(stage)
+    opened = was_title is not None
+    title, description, was_description = title.strip(), _clean(description), _clean(was_description)
     try:
         cards.update_card(
             request.app.state.conn,
             card.id,
             request.app.state.clock(),
-            title=title,
-            description=description,
-            tags=tags.split(","),
+            title=None if opened and title == was_title else title,
+            description=None if opened and description == was_description else description,
+            tags=None if opened and tags == was_tags else tags.split(","),
             stage=stage,
             position=None if stage is None else 1,
         )
     except ValueError:
-        draft = {"title": title, "description": _clean(description), "tags": tags}
+        draft = {"title": title, "description": description, "tags": tags}
+        if opened:
+            draft |= {"was_title": was_title, "was_description": was_description, "was_tags": was_tags}
         return _render_board(request, _found(request, project_id), tag, 422, card=card, card_draft=draft)
     return _board(project_id, tag)
 
