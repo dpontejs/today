@@ -29,7 +29,7 @@ SQLite on a Docker volume                          (ADR 0002)
 3. Natural-language capture by text or voice, with suggested reminders — [docs/features/03-natural-language-capture.md](docs/features/03-natural-language-capture.md) ✓
 4. Calendar tab, 7/14/30 days, pinned capture bar ✓
 5. Web push + reminder loop + daily summary — [docs/features/05-web-push.md](docs/features/05-web-push.md)
-6. Adaptive navigation: bottom bar on the phone, sidebar on desktop, ready for career sections — [docs/guide/07-adaptive-navigation.md](docs/guide/07-adaptive-navigation.md) ✓
+6. Adaptive navigation: bottom bar on the phone, sidebar on desktop, one list of areas — [docs/guide/07-adaptive-navigation.md](docs/guide/07-adaptive-navigation.md) ✓
 7. Job collection: ML/AI roles below senior, every 2 days at 07h; closed jobs detected; read and triaged through MCP — [docs/features/07-job-collection.md](docs/features/07-job-collection.md)
 8. Job pre-analysis: each new role scored 0–100 against my profile by Claude, strong matches pushed — [docs/features/08-job-pre-analysis.md](docs/features/08-job-pre-analysis.md), [guide](docs/guide/09-job-pre-analysis.md)
 9. Jobs tab: list + detail triage on desktop (to review, interested, applied, after the move, dismissed) — [guide](docs/guide/10-jobs-tab.md)

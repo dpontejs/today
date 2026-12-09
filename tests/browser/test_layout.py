@@ -323,3 +323,15 @@ def test_going_to_today_from_a_boosted_page_loads_its_scripts(server, page: Page
     page.wait_for_url(base + "/")
     page.locator(".date-numeral").wait_for()
     assert page.locator("head script[src='/static/capture.js']").count() == 1
+
+
+@pytest.mark.parametrize("width", [320, 390, 700])
+def test_phone_language_switch_is_tappable_and_stays_in_the_column(server, page: Page, width):
+    base, ids = server
+    edges = set()
+    for path in _paths(ids):
+        _open(page, base + path, (width, 800))
+        box = page.locator(".nav-top a[href^='/lang/']").bounding_box()
+        assert box["width"] >= 44 and box["height"] >= 44, path
+        edges.add(round(box["x"] + box["width"]))
+    assert len(edges) == 1, f"the switch moves between pages: {edges}"

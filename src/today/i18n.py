@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from starlette.routing import Match
 
 LANGS = ("en", "pt")
 DEFAULT_LANG = "en"
@@ -615,6 +616,16 @@ def i18n_context(request: Request) -> dict:
 router = APIRouter()
 
 
+def _page_for(request: Request, path: str) -> str:
+    """`path` or its closest parent that opens with GET: a rejected form leaves a POST-only URL behind."""
+    while path != "/":
+        scope = {**request.scope, "method": "GET", "path": path}
+        if any(route.matches(scope)[0] == Match.FULL for route in request.app.routes):
+            return path
+        path = path.rpartition("/")[0] or "/"
+    return path
+
+
 @router.get("/lang/{code}")
 def switch_lang(request: Request, code: str) -> RedirectResponse:
     if code not in LANGS:
@@ -622,7 +633,9 @@ def switch_lang(request: Request, code: str) -> RedirectResponse:
     # Go back to the page the switch was clicked on, but only on this site (no open redirect).
     referer = urlsplit(request.headers.get("referer", ""))
     same_site = referer.netloc == request.url.netloc and referer.path.startswith("/")
-    target = referer.path + (f"?{referer.query}" if referer.query else "") if same_site else "/"
+    target = _page_for(request, referer.path) if same_site else "/"
+    if referer.query and target == referer.path:
+        target += f"?{referer.query}"
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(
         LANG_COOKIE,

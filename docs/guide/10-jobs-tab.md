@@ -7,8 +7,8 @@
   route's validation all read the same dict, so a new view is one entry. `review` and `later` split the
   analyzed jobs by `json_extract(analysis_json, '$.timing')`: the analysis stays one JSON column, and SQLite
   still filters on a field inside it.
-- **The first career section.** Adding `Section(key="jobs", group="career")` to `nav.SECTIONS` is all it took
-  for MORE to appear on the phone and for the sidebar to grow a second group (guide 07).
+- **One entry in the navigation.** Jobs is one `Section` in `nav.AREAS`; the bottom bar and the sidebar read that
+  list (guide 07).
 - **Post/Redirect/Get as a workflow.** `POST /jobs/{id}/status` answers `303 See Other` pointing at the *next*
   job of the same view, computed before the status changes. Reloading never re-submits, the back button works,
   and triage becomes "read, press a button, read the next one".
