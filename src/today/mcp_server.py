@@ -52,7 +52,8 @@ class DraftIn(BaseModel):
     )
     reminders: list[datetime] | None = Field(
         default=None,
-        description="When to notify (ISO 8601, local if no offset). Omitted: once at due_at. []: never.",
+        description="When to notify (ISO 8601, local if no offset). Omitted: once at due_at. []: never. "
+        "Ignored with track_id: study items never notify.",
     )
     track_id: int | None = Field(default=None, description="Study track that owns the item (see list_tracks)")
 
@@ -229,9 +230,9 @@ def create_items(conn: sqlite3.Connection, drafts: list[DraftIn], now: datetime,
         if item is None:
             skipped.append(d.source_key)
             continue
-        wanted = [due] if d.reminders is None else [_local(r, tz) for r in d.reminders]
-        times = clean_reminders(wanted, due_at=due, now=now)
-        add_reminders(conn, item.id, times)
+        if d.track_id is None:  # study items never notify
+            wanted = [due] if d.reminders is None else [_local(r, tz) for r in d.reminders]
+            add_reminders(conn, item.id, clean_reminders(wanted, due_at=due, now=now))
         created.append(_out(conn, item, tz))
     return {"created": created, "skipped_source_keys": skipped}
 
@@ -535,7 +536,8 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "gaps repeat in the jobs the user cares about; list_voice_samples/add_voice_sample hold "
             "texts the user approved, to write in their voice. "
             "Study tracks (courses, certifications, books): upsert_track/list_tracks/get_track; every study "
-            "item belongs to a track, so pass track_id when creating items from a study plan. Certification "
+            "item belongs to a track, so pass track_id when creating items from a study plan. "
+            "Study items never notify and only show in get_track and the Studies tab. Certification "
             "tracks also keep practice-exam scores (add_attempt) and an error notebook "
             "(add_error, list_errors)."
         ),
@@ -553,7 +555,10 @@ def build_mcp(app: FastAPI) -> MCPServer:
 
     @server.tool(
         name="list_items",
-        description="Open items split into late, today and the next `days` days, plus items done today.",
+        description=(
+            "Open items split into late, today and the next `days` days, plus items done today. "
+            "Study items are not here: read them with get_track."
+        ),
     )
     def list_items_tool(days: int = 7) -> ItemsByBucket:
         return ItemsByBucket(**guarded(list_items, state.conn, state.clock(), tz(), days))
@@ -581,7 +586,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
         description=(
             "Edit an item: pass only what changes. Times are ISO 8601 (local if no offset). notes='' clears "
             "the notes. reminders replaces the reminders not sent yet. track_id assigns the item to a study "
-            "track; track_id=0 takes it out."
+            "track, where it never notifies; track_id=0 takes it out (pass reminders if it should notify)."
         ),
     )
     def update_item_tool(

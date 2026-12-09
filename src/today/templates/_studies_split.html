@@ -18,7 +18,7 @@
   {% if error %}<p class="error" role="alert">{{ t(error) }}</p>{% endif %}
   <button type="submit" class="btn-accent">{{ t("study_create") }}</button>
 </form>
-<ol class="rows jobs">
+<ol class="rows jobs" id="study-tracks">
   {% for s in tracks %}
   {% set is_selected = selected and selected.id == s.id %}
   <li class="row job-row{% if is_selected %} is-selected{% endif %}">
@@ -35,7 +35,7 @@
 <article class="job-detail" aria-labelledby="study-title">
   <p class="eyebrow">{{ t("study_kind_" ~ s.kind) }} · {{ t("study_status_" ~ s.status) }}{% if s.target_date %} · {{ s.target_date }} · {{ when(days_left[s.id]) }}{% endif %}</p>
   <h2 class="job-title" id="study-title">{{ s.name }}</h2>
-  <p class="study-progress study-progress-big">{{ bar(progress[s.id]) }}</p>
+  <p class="study-progress study-progress-big" id="study-progress">{{ bar(progress[s.id]) }}</p>
   {% if detail.domains %}
   <h3 class="section-head"><span>{{ t("study_domains") }}</span><span>{{ detail.domains | length }}</span></h3>
   <ul class="job-list">{% for d in detail.domains %}<li>{{ d.code }}. {{ d.name }}{% if d.weight is not none %} · {{ d.weight | round | int }}%{% endif %}</li>{% endfor %}</ul>
@@ -112,12 +112,17 @@
     </form>
   </details>
   {% endif %}
-  {% set open_items = detail["items"] | selectattr("status", "equalto", "open") | list %}
-  {% set done_items = detail["items"] | selectattr("status", "equalto", "done") | list %}
-  <h3 class="section-head"><span>{{ t("study_open") }}</span><span>{{ open_items | length }}</span></h3>
-  <ul class="job-list">{% for i in open_items %}<li><span class="study-when">{{ day_label(i.due_at) }}</span> {{ i.title }}</li>{% endfor %}</ul>
-  <h3 class="section-head"><span>{{ t("study_done") }}</span><span>{{ done_items | length }}</span></h3>
-  <ul class="job-list">{% for i in done_items %}<li class="meet">✓ {{ i.title }}</li>{% endfor %}</ul>
+  {% set done_rows = detail.rows | selectattr(1, "equalto", "done") | list %}
+  {% set open_rows = detail.rows | rejectattr(1, "equalto", "done") | list %}
+  {# Its own element: on #study-items the row buttons would inherit hx-select. #}
+  <span hidden hx-get="/studies/{{ s.id }}" hx-trigger="study-changed from:body" hx-target="#study-items" hx-swap="outerHTML"
+        hx-select="#study-items" hx-select-oob="#study-progress,#study-tracks"></span>
+  <div id="study-items">
+  {% for label, rows in (("study_open", open_rows), ("study_done", done_rows)) %}
+  <h3 class="section-head"><span>{{ t(label) }}</span><span>{{ rows | length }}</span></h3>
+  <ul class="rows">{% for item, kind in rows %}{% include "_row.html" %}{% endfor %}</ul>
+  {% endfor %}
+  </div>
   <form class="job-actions" method="post" action="/studies/{{ s.id }}/status">
     {% for st in ("active", "paused", "done", "dropped") %}
     <button class="{{ 'btn-accent' if st == 'active' else 'btn-quiet' }}" name="status" value="{{ st }}"{% if s.status == st %} disabled{% endif %}>{{ t("study_set_" ~ st) }}</button>

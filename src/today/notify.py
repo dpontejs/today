@@ -179,8 +179,9 @@ def deliver_due(conn: sqlite3.Connection, now: datetime, tz: ZoneInfo, send: Sen
     def mark(ids: list[int]) -> None:
         conn.executemany("UPDATE reminders SET sent_at = ? WHERE id = ?", [(to_db(now), i) for i in ids])
 
-    mark([r["reminder_id"] for r in rows if r["status"] == "done"])  # finished: nothing to remind
-    pending = [r for r in rows if r["status"] == "open"]
+    # Finished items have nothing to remind; study items are followed in the Studies tab, never pushed.
+    pending = [r for r in rows if r["status"] == "open" and r["track_id"] is None]
+    mark([r["reminder_id"] for r in rows if r not in pending])
     if not pending:
         return DeliveryReport()
 

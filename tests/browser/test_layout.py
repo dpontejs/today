@@ -156,3 +156,65 @@ def test_desktop_detail_panel_ends_at_the_viewport(server, page: Page, size):
         "() => [document.querySelector('.split-detail').getBoundingClientRect().bottom, innerHeight]"
     )
     assert bottom <= height + 1, f"detail panel ends at {bottom:.0f}px, viewport is {height}px"
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_completing_study_item_updates_progress_and_keeps_scroll(server, page: Page, size):
+    base, ids = server
+    _open(page, f"{base}/studies/{ids['track']}", size)
+    scroll = "() => document.querySelector('.split-detail').scrollTop + scrollY"
+    button = page.locator("#study-items .check:not(.is-checked)").nth(10)
+    item_id = button.locator("xpath=..").get_attribute("id")
+    button.scroll_into_view_if_needed()
+    before = page.evaluate(scroll)
+    assert before > 0
+
+    button.click()
+    page.locator("#study-progress", has_text="5/24").wait_for()
+    page.locator("#study-tracks", has_text="5/24").wait_for(state="attached")
+    assert abs(page.evaluate(scroll) - before) < 100
+
+    page.locator(f"#{item_id} .check.is-checked").click()
+    page.locator("#study-progress", has_text="4/24").wait_for()
+
+
+def test_second_study_item_completed_during_refresh_is_not_lost(server, page: Page):
+    """Slow network: the refresh started by A lands (without B) while B's POST is still in flight."""
+    base, ids = server
+    url = f"{base}/studies/{ids['track']}"
+    _open(page, url, PHONE)
+    progress = page.locator("#study-progress")
+    rows = page.locator("#study-items .row:not(.row-done)")
+    a, b = (page.locator(f"#{rows.nth(i).get_attribute('id')} .check") for i in (0, 1))
+    b_path = b.get_attribute("hx-post")
+    hold, held = {url, base + b_path}, {}
+
+    def handler(route) -> None:  # hold the first request to each url, let the others through
+        if route.request.url in hold:
+            hold.remove(route.request.url)
+            held[route.request.url] = route
+        else:
+            route.continue_()
+
+    def wait_held(key: str):
+        for _ in range(250):
+            if key in held:
+                return held[key]
+            page.wait_for_timeout(20)
+        raise AssertionError(f"{key} was never requested")
+
+    page.route("**/*", handler)
+    try:
+        a.click()
+        refresh = wait_held(url)
+        without_b = refresh.fetch()
+        b.click()
+        post_b = wait_held(base + b_path)
+        refresh.fulfill(response=without_b)
+        progress.filter(has_text="5/24").wait_for(timeout=3000)
+        post_b.continue_()
+        progress.filter(has_text="6/24").wait_for(timeout=3000)
+    finally:
+        page.unroute("**/*")
+        for button in (a, b):  # the server is shared by the module: leave the items open again
+            page.request.post(base + button.get_attribute("hx-post").replace("/done", "/reopen"))

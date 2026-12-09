@@ -8,7 +8,8 @@ from py_vapid import Vapid01
 
 from today import notify
 from today.items.reminders import add_reminders
-from today.items.repo import ItemIn, create_item, mark_done
+from today.items.repo import ItemIn, create_item, mark_done, update_item
+from today.studies.repo import upsert_track
 
 TZ = ZoneInfo("America/Fortaleza")
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)  # Tue 10 Nov 2026, 09:00 in Fortaleza
@@ -87,6 +88,35 @@ def test_done_item_reminder_marked_without_sending(conn: sqlite3.Connection):
     notify.deliver_due(conn, NOW, TZ, send)
 
     assert send.sent == [] and unsent(conn) == 0
+
+
+def to_track(conn, item):
+    track = upsert_track(conn, NOW, key="CERT", name="Some Cert", kind="certification")
+    update_item(conn, item.id, {"track_id": track.id})
+
+
+def test_study_reminder_marked_without_sending(conn: sqlite3.Connection):
+    subscribe(conn)
+    to_track(conn, item_with_reminder(conn, "Study", NOW + timedelta(hours=1), NOW - timedelta(minutes=1)))
+    send = FakeSender()
+
+    notify.deliver_due(conn, NOW, TZ, send)
+
+    assert send.sent == [] and unsent(conn) == 0
+
+
+def test_badge_and_summary_ignore_study_items(conn: sqlite3.Connection):
+    subscribe(conn)
+    send = FakeSender()
+    to_track(conn, create_item(conn, ItemIn(title="Study", due_at=NOW - timedelta(days=1)), NOW))
+    assert not notify.daily_summary(conn, NOW, TZ, send)  # only study items: no summary
+
+    item_with_reminder(conn, "Pay rent", NOW + timedelta(hours=1), NOW)
+    notify.deliver_due(conn, NOW, TZ, send)
+    notify.daily_summary(conn, NOW, TZ, send)
+
+    assert [payload["badge"] for _, payload in send.sent] == [1, 1]
+    assert "Study" not in send.sent[1][1]["body"]
 
 
 def test_gone_subscription_deleted(conn: sqlite3.Connection):

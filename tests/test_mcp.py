@@ -448,10 +448,19 @@ def test_update_item_sets_and_clears_track(conn: sqlite3.Connection):
         mcp_server.update_item(conn, item["id"], NOW, TZ, track_id=999)
 
 
-def test_list_items_rows_have_track_id(conn: sqlite3.Connection):
+def test_mcp_list_items_ignores_study_items(conn: sqlite3.Connection):
     tid = _cert(conn)
-    mcp_server.create_items(conn, [draft("Study", "2026-11-10T15:00", track_id=tid)], NOW, TZ)
-    assert mcp_server.list_items(conn, NOW, TZ)["today"][0]["track_id"] == tid
+    drafts = [draft("Study", "2026-11-10T15:00", track_id=tid), draft("Pay rent", "2026-11-10T16:00")]
+    mcp_server.create_items(conn, drafts, NOW, TZ)
+    assert [i["title"] for i in mcp_server.list_items(conn, NOW, TZ)["today"]] == ["Pay rent"]
+    assert [i["title"] for i in mcp_server.get_track(conn, tid, TZ)["open_items"]] == ["Study"]
+
+
+def test_mcp_study_item_created_without_reminders(conn: sqlite3.Connection):
+    when = "2026-11-11T09:00"
+    drafts = [draft("A", when, track_id=_cert(conn)), draft("B", when, track_id=1, reminders=[when])]
+    created = mcp_server.create_items(conn, drafts, NOW, TZ)["created"]
+    assert [i["reminders"] for i in created] == [[], []]
 
 
 def test_upsert_rejects_duplicate_domain_codes(conn: sqlite3.Connection):
