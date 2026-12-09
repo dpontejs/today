@@ -48,7 +48,7 @@ def store_analysis(
     conn: sqlite3.Connection, job_id: int, analysis: JobAnalysis, model: str, now: datetime
 ) -> None:
     """Save the analysis; move the job `new → analyzed` only if the user has not triaged it meanwhile."""
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         conn.execute(
             """INSERT INTO job_analyses (job_id, analysis_json, score, model, prompt_version, analyzed_at)

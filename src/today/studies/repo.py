@@ -74,7 +74,7 @@ def upsert_track(
     `domains` replaces the list (`[]` clears). Validation happens before any write."""
     _check(kind, status, target_date, domains, key)
     existing = get_track_by_key(conn, key)
-    conn.execute("BEGIN")
+    conn.execute("BEGIN IMMEDIATE")
     try:
         if existing is None:
             track_id = conn.execute(

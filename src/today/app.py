@@ -12,7 +12,7 @@ from fastapi.templating import Jinja2Templates
 
 from today import auth, calendar_view, capture, i18n, nav, notes, notify, push_routes
 from today.config import Settings, load_settings
-from today.db import connect, migrate
+from today.db import PerThreadConnection, migrate
 from today.items import routes as item_routes
 from today.jobs import routes as job_routes
 from today.jobs.loop import run_jobs_loop, select_sources
@@ -50,7 +50,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     app = FastAPI(title="today", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 
-    conn = connect(settings.db_path)
+    conn = PerThreadConnection(settings.db_path)
     migrate(conn)
     app.state.settings = settings
     app.state.conn = conn
