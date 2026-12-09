@@ -47,6 +47,8 @@ Dark only in the MVP: it suits the lock-screen glance, and a light theme doubles
     `--nav-h` becomes 0 and `.board` grows to a 680px reading width.
 - List + detail (`_split.html`): one column on the phone, where the detail replaces the list and shows
   `← VOLTAR`; two columns (2fr | 3fr) on desktop.
+- Project board: columns NOTED · NEXT · DONE side by side when each gets 200px, stacked otherwise; the first card
+  of NEXT is in `--accent`, as the next item on Today.
 
 ## Icon and notifications
 

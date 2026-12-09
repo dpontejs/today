@@ -19,6 +19,7 @@ from playwright.sync_api import Page, sync_playwright
 from today.app import create_app
 from today.config import Settings
 from today.items.repo import ItemIn, insert_item, mark_done
+from today.projects import cards
 from today.projects import repo as projects_repo
 from today.studies import notebook as nb
 from today.studies import repo as sr
@@ -62,7 +63,10 @@ def _seed(conn) -> dict[str, int]:
     for task in ("1.1", "1.2", "4.2"):
         nb.add_error(conn, NOW, track_id=cert.id, origin="Diagnostic", task=task, rule=LONG, scenario=LONG)
     project = projects_repo.create_project(conn, "some-project", LONG * 3, NOW)
-    return {"track": cert.id, "project": project}
+    board = projects_repo.create_project(conn, "Project with only a board", "", NOW)
+    for stage, n in (("inbox", 12), ("next", 3), ("done", 2)):
+        cards.add_cards(conn, board, [f"{stage} {i}: {LONG}" for i in range(n)] + ["x" * 120], NOW, stage)
+    return {"track": cert.id, "project": project, "board": board}
 
 
 @pytest.fixture(scope="module")
@@ -117,6 +121,7 @@ def _paths(ids: dict[str, int]) -> list[str]:
         "/jobs",
         "/projects",
         f"/projects/{ids['project']}",
+        f"/projects/{ids['board']}",
         "/studies",
         f"/studies/{ids['track']}",
     ]
@@ -132,11 +137,12 @@ def test_no_page_overflows_sideways(server, page: Page, size):
 
 
 @pytest.mark.parametrize("size", [PHONE, *DESKTOPS], ids=lambda s: f"{s[0]}x{s[1]}")
-@pytest.mark.parametrize("kind", ["studies", "projects"])
+@pytest.mark.parametrize("kind", ["studies", "projects", "board"])
 def test_detail_actions_reachable(server, page: Page, size, kind):
     """Scroll every scrollable box and the page to the end: the actions must end inside the viewport."""
     base, ids = server
-    _open(page, f"{base}/{kind}/{ids['track' if kind == 'studies' else 'project']}", size)
+    path = {"studies": "studies/{track}", "projects": "projects/{project}", "board": "projects/{board}"}[kind]
+    _open(page, f"{base}/{path.format(**ids)}", size)
     bottom, height = page.evaluate(
         """() => {
           const boxes = document.querySelectorAll('.split-detail, .split-list');
@@ -218,3 +224,39 @@ def test_second_study_item_completed_during_refresh_is_not_lost(server, page: Pa
         page.unroute("**/*")
         for button in (a, b):  # the server is shared by the module: leave the items open again
             page.request.post(base + button.get_attribute("hx-post").replace("/done", "/reopen"))
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_moving_a_card_keeps_scroll_and_history(server, page: Page, size):
+    base, ids = server
+    _open(page, f"{base}/projects/{ids['board']}", size)
+    scroll = "() => document.querySelector('.split-detail').scrollTop + scrollY"
+    card = page.locator(".card-inbox").nth(9)
+    card_id = card.get_attribute("id")
+    button = card.locator(".card-go").first
+    button.scroll_into_view_if_needed()
+    before, entries = page.evaluate(scroll), page.evaluate("() => history.length")
+    assert before > 0
+
+    button.click()
+    page.locator(f"#{card_id}.card-next").wait_for()
+    assert abs(page.evaluate(scroll) - before) < 150
+    assert page.evaluate("() => history.length") == entries
+
+    page.locator(f"#{card_id} button[value=inbox]").click()
+    page.locator(f"#{card_id}.card-inbox").wait_for()
+
+
+def test_adding_a_pasted_list_and_a_rejected_one(server, page: Page):
+    base, ids = server
+    _open(page, f"{base}/projects/{ids['project']}", DESKTOPS[0])
+    page.fill("#cards-text", "- one\n- two")
+    page.click("#board .btn-accent")
+    page.locator(".card-inbox", has_text="two").wait_for()
+    assert page.input_value("#cards-text") == ""
+
+    page.fill("#cards-text", "y" * 501)
+    page.click("#board .btn-accent")
+    page.locator("#cards-err").wait_for()
+    assert page.input_value("#cards-text") == "y" * 501
+    assert page.locator(".card").count() == 2

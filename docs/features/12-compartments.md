@@ -1,7 +1,7 @@
 # 12 · Compartments: routine, projects, studies and jobs stop mixing
 
 - **Date:** 2026-12-09
-- **Status:** proposed
+- **Status:** C1 delivered (PR #26) · C2 in review · C3 to do
 - **Depends on:** [10](10-projects.md), [11](11-studies.md) (replaces its "Estudo" block on Today)
 - **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation (one PR each, in this order)
 
@@ -41,7 +41,7 @@ for one person).
   NULL, stage CHECK IN ('inbox','next','done') DEFAULT 'inbox', position INTEGER NOT NULL, created_at,
   updated_at)`. New cards and cards that change stage go to the end of the stage.
 - A project can be created with only a name: status `active`, no evaluation. Work is a project like that. With
-  an idea, it is evaluated as today. The evaluation moves into a closed `<details>` below the board.
+  an idea, it is evaluated as today. The evaluation moves into a `<details>` below the board, open while the project is an idea.
 - `POST /projects/{id}/cards` (textarea: one card per non-empty line, leading `-`, `*` or `•` removed; at most
   100 lines, 500 characters each; one bad line rejects all and keeps the draft),
   `POST /projects/{id}/cards/{cid}` (edit body), `…/move` (stage), `…/up` (swap with the previous one),

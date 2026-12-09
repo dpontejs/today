@@ -646,3 +646,25 @@ textarea[aria-invalid="true"] { border-color: var(--late); }
 .study-error.is-reviewed { opacity: 0.6; }
 .study-form { margin: 8px 0 18px; }
 .study-days { margin-left: auto; }
+
+/* Project boards (feature 12): columns side by side when they fit, stacked on the phone */
+.kanban { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 0 16px; margin: 8px 0 24px; align-items: start; }
+.kanban > section { min-width: 0; }
+.cards { list-style: none; margin: 0; padding: 0; }
+.card { padding: 12px 0 2px; border-bottom: 1px dashed var(--rule-soft); }
+.card-body { margin: 0; font-family: var(--font-text); font-size: 15px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.card-next:first-child .card-body { color: var(--accent); }
+.card-done .card-body { color: var(--muted); text-decoration: line-through; }
+.card-actions, .card-actions form { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; }
+.card-actions .link-button { min-width: 24px; }
+.card-go { color: var(--ink); }
+.card-up { justify-content: center; font-size: 16px; }
+.card-up.link-button { min-width: 44px; }
+.card-edit[open] { flex-basis: 100%; }
+.board-projects .job-row { grid-template-columns: 44px minmax(0, 1fr); }
+.board-projects .job-row .job-pills { grid-column: 2; justify-content: flex-start; }
+@media (min-width: 900px) {
+  .card-actions, .card-actions form { gap: 0 12px; }
+  .card-up.link-button { min-width: 24px; }
+  .board-wide.board-projects .split-has-detail { grid-template-columns: 260px minmax(0, 1fr); }
+}

@@ -166,6 +166,14 @@ def test_mcp_lists_tools(client: TestClient):
         "update_error",
         "list_errors",
         "set_error_reviewed",
+        "create_project",
+        "add_cards",
+        "update_card",
+        "delete_card",
+        "list_notes",
+        "create_note",
+        "update_note",
+        "delete_note",
     }
 
 
@@ -575,3 +583,60 @@ def test_mcp_attempts_and_errors_round_trip(client: TestClient):
     assert [x["task"] for x in call("list_errors", {"track_id": tid, "task": "4.2"})["result"]] == ["4.2"]
     assert call("set_error_reviewed", {"id": e["id"], "reviewed": False})["reviewed"] is False
     assert "not found" in error("update_error", {"id": 999, "rule": "x"})
+
+
+# --- project boards and notes (feature 12) ----------------------------------------------------------
+
+
+def _tools(client: TestClient):
+    def call(name: str, arguments: dict):
+        result = rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    def fails(name: str, arguments: dict) -> bool:
+        result = rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+        return bool(result.get("isError"))
+
+    return call, fails
+
+
+def test_mcp_creates_project_and_cards(client: TestClient):
+    call, fails = _tools(client)
+    project = call("create_project", {"name": "Figurinha", "repo_url": "https://github.com/x/figurinha"})
+    assert (project["status"], project["repo_url"]) == ("active", "https://github.com/x/figurinha")
+    assert call("create_project", {"name": "Ideia", "idea_md": "algo"})["status"] == "idea"
+    pid = project["id"]
+
+    added = call("add_cards", {"project_id": pid, "bodies": ["- Animação", "Uniformes trocados"]})["result"]
+    assert [(c["body"], c["stage"]) for c in added] == [
+        ("Animação", "inbox"),
+        ("Uniformes trocados", "inbox"),
+    ]
+    call("add_cards", {"project_id": pid, "bodies": ["Texto explicativo"], "stage": "next"})
+    moved = call("update_card", {"id": added[1]["id"], "stage": "next", "position": 1, "body": "Uniformes"})
+    assert moved["stage"] == "next"
+    call("delete_card", {"id": added[0]["id"]})
+    board = call("get_project", {"id": pid})["cards"]
+    assert [(c["stage"], c["body"]) for c in board] == [("next", "Uniformes"), ("next", "Texto explicativo")]
+
+    assert fails("create_project", {"name": " "})
+    assert fails("add_cards", {"project_id": 999, "bodies": ["x"]})
+    assert fails("add_cards", {"project_id": pid, "bodies": ["x"], "stage": "doing"})
+    assert fails("add_cards", {"project_id": pid, "bodies": []})
+    assert fails("update_card", {"id": added[1]["id"]})
+    assert fails("update_card", {"id": 999, "stage": "done"})
+    assert fails("delete_card", {"id": 999})
+
+
+def test_mcp_notes_roundtrip(client: TestClient):
+    call, fails = _tools(client)
+    note = call("create_note", {"body": " Hachibu\n- Tela de treino "})
+    assert note["body"] == "Hachibu\n- Tela de treino"
+    assert call("update_note", {"id": note["id"], "body": "Hachibu"})["body"] == "Hachibu"
+    assert [n["body"] for n in call("list_notes", {})["result"]] == ["Hachibu"]
+    assert fails("update_note", {"id": note["id"], "body": " "})
+    assert fails("update_note", {"id": 999, "body": "x"})
+    assert call("delete_note", {"id": note["id"]}) == {"deleted": note["id"]}
+    assert call("list_notes", {})["result"] == []
+    assert fails("delete_note", {"id": note["id"]})

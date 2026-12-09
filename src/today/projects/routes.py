@@ -1,4 +1,4 @@
-"""Projects tab (feature 10): register an idea, get it evaluated, move it through idea → active → done.
+"""Projects tab: a board of cards per project (feature 12) and an evaluation of portfolio ideas (feature 10).
 
 The project row is written before the analyst is called, so a failed or slow evaluation never loses the idea;
 the detail page then offers to evaluate again. Closing a project (portfolio entry, LinkedIn post) happens in
@@ -12,15 +12,13 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from today.auth import require_session
 from today.llm.analyst import AnalystError
-from today.projects import repo
+from today.projects import cards, repo
 from today.projects.evaluate import evaluate_idea
 
 log = logging.getLogger(__name__)
 router = APIRouter(dependencies=[Depends(require_session)])
 
 USER_STATUSES = ("active", "done", "dropped")
-MAX_NAME = 120
-MAX_IDEA = 5000
 
 
 def _render(request: Request, status_code: int = 200, selected=None, **context) -> HTMLResponse:
@@ -32,9 +30,16 @@ def _render(request: Request, status_code: int = 200, selected=None, **context) 
             "projects": repo.list_projects(conn),
             "selected": selected,
             "list_url": "/projects",
+            "cards": cards.list_cards(conn, selected.id) if selected else [],
+            "stages": cards.STAGES,
+            "max_card": cards.MAX_BODY,
             "analyst_on": request.app.state.analyst is not None,
             "error": None,
             "draft": {},
+            "cards_error": None,
+            "cards_draft": "",
+            "card_error_id": None,
+            "card_draft": "",
             **context,
         },
         status_code=status_code,
@@ -74,10 +79,11 @@ def create_project(
     request: Request, name: Annotated[str, Form()] = "", idea_md: Annotated[str, Form()] = ""
 ) -> Response:
     name, idea_md = name.strip(), _clean(idea_md)
-    if not name or not idea_md or len(name) > MAX_NAME or len(idea_md) > MAX_IDEA:
+    if not name or len(name) > repo.MAX_NAME or len(idea_md) > repo.MAX_IDEA:
         return _render(request, 422, error="project_invalid", draft={"name": name, "idea_md": idea_md})
     project_id = repo.create_project(request.app.state.conn, name, idea_md, request.app.state.clock())
-    _evaluate(request, project_id)
+    if idea_md:
+        _evaluate(request, project_id)
     return RedirectResponse(f"/projects/{project_id}", status_code=303)
 
 
@@ -90,8 +96,10 @@ def project_detail(request: Request, project_id: int) -> HTMLResponse:
 def reevaluate(request: Request, project_id: int, idea_md: Annotated[str, Form()] = "") -> Response:
     project = _found(request, project_id)
     idea_md = _clean(idea_md)
-    if len(idea_md) > MAX_IDEA:
-        return _render(request, 422, selected=project, error="project_invalid", draft={"idea_md": idea_md})
+    if len(idea_md) > repo.MAX_IDEA or not (idea_md or project.idea_md):
+        return _render(
+            request, 422, selected=project, error="project_idea_invalid", draft={"idea_md": idea_md}
+        )
     if idea_md:
         repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), idea_md=idea_md)
     _evaluate(request, project_id)
@@ -105,3 +113,64 @@ def set_status(request: Request, project_id: int, status: Annotated[str, Form()]
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(USER_STATUSES)}")
     repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), status=status)
     return RedirectResponse(f"/projects/{project_id}", status_code=303)
+
+
+# --- board -----------------------------------------------------------------------------------------
+
+
+def _card(request: Request, project_id: int, card_id: int) -> cards.Card:
+    card = cards.get_card(request.app.state.conn, card_id)
+    if card is None or card.project_id != project_id:
+        raise HTTPException(status_code=404)
+    return card
+
+
+def _board(project_id: int) -> Response:
+    return RedirectResponse(f"/projects/{project_id}", status_code=303)
+
+
+@router.post("/projects/{project_id}/cards")
+def add_cards(request: Request, project_id: int, text: Annotated[str, Form()] = "") -> Response:
+    project = _found(request, project_id)
+    try:
+        bodies = cards.parse_lines(text)
+    except ValueError:
+        return _render(request, 422, selected=project, cards_error="cards_invalid", cards_draft=_clean(text))
+    cards.add_cards(request.app.state.conn, project_id, bodies, request.app.state.clock())
+    return _board(project_id)
+
+
+@router.post("/projects/{project_id}/cards/{card_id}")
+def edit_card(request: Request, project_id: int, card_id: int, body: Annotated[str, Form()] = "") -> Response:
+    card = _card(request, project_id, card_id)
+    body = _clean(body)
+    try:
+        cards.update_card(request.app.state.conn, card.id, request.app.state.clock(), body=body)
+    except ValueError:
+        project = _found(request, project_id)
+        return _render(request, 422, selected=project, card_error_id=card.id, card_draft=body)
+    return _board(project_id)
+
+
+@router.post("/projects/{project_id}/cards/{card_id}/move")
+def move_card(
+    request: Request, project_id: int, card_id: int, stage: Annotated[str, Form()] = ""
+) -> Response:
+    card = _card(request, project_id, card_id)
+    if stage not in cards.STAGES:
+        raise HTTPException(status_code=422, detail=f"stage must be one of {', '.join(cards.STAGES)}")
+    cards.update_card(request.app.state.conn, card.id, request.app.state.clock(), stage=stage)
+    return _board(project_id)
+
+
+@router.post("/projects/{project_id}/cards/{card_id}/up")
+def card_up(request: Request, project_id: int, card_id: int) -> Response:
+    card = _card(request, project_id, card_id)
+    cards.move_up(request.app.state.conn, card, request.app.state.clock())
+    return _board(project_id)
+
+
+@router.post("/projects/{project_id}/cards/{card_id}/delete")
+def remove_card(request: Request, project_id: int, card_id: int) -> Response:
+    cards.delete_card(request.app.state.conn, _card(request, project_id, card_id).id)
+    return _board(project_id)

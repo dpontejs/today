@@ -9,6 +9,8 @@ from typing import Any
 from today.jobs.repo import to_db
 
 PROJECT_STATUSES = ("idea", "active", "done", "dropped")
+MAX_NAME = 120
+MAX_IDEA = 5000
 VOICE_KINDS = ("linkedin_post",)
 
 
@@ -40,9 +42,10 @@ def _project(row: sqlite3.Row) -> Project:
 
 
 def create_project(conn: sqlite3.Connection, name: str, idea_md: str, now: datetime) -> int:
+    """With an idea it starts as `idea`, to be evaluated; with only a name it is a board already in use."""
     cursor = conn.execute(
-        "INSERT INTO projects (name, idea_md, created_at, updated_at) VALUES (?, ?, ?, ?)",
-        (name, idea_md, to_db(now), to_db(now)),
+        "INSERT INTO projects (name, idea_md, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        (name, idea_md, "idea" if idea_md else "active", to_db(now), to_db(now)),
     )
     return int(cursor.lastrowid)
 
