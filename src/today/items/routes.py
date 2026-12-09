@@ -1,6 +1,5 @@
 """HTTP routes for items: the Today page, the add form, and done/reopen fragments for HTMX."""
 
-import sqlite3
 from datetime import datetime, timedelta
 from typing import Annotated
 from zoneinfo import ZoneInfo
@@ -14,7 +13,6 @@ from today.auth import require_session
 from today.items.reminders import add_reminders, clean_reminders
 from today.items.repo import Item, ItemIn, create_item, mark_done, reopen
 from today.items.today import build_today, row_kind
-from today.studies.repo import list_tracks
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
@@ -46,10 +44,6 @@ def _days(request: Request) -> int:
     return DAY_CHOICES[0]
 
 
-def _track_keys(conn: sqlite3.Connection) -> dict[int, str]:
-    return {t.id: t.key for t in list_tracks(conn)}
-
-
 def _render_page(
     request: Request, status_code: int = 200, errors: dict | None = None, form: dict | None = None
 ) -> HTMLResponse:
@@ -65,15 +59,10 @@ def _render_page(
             "now": now.astimezone(settings.tz),
             "days": days,
             "day_choices": DAY_CHOICES,
-            "late_rows": [(i, "late", False) for i in view.late if i.track_id is None],
-            "today_rows": [(i, "today", i.id == view.next_item_id) for i in view.today if i.track_id is None]
-            + [(i, "done", False) for i in view.done_today if i.track_id is None],
-            "next_rows": [(i, "next", False) for i in view.next if i.track_id is None],
-            "study_rows": [(i, "late", False) for i in view.late if i.track_id is not None]
-            + [(i, "today", False) for i in view.today if i.track_id is not None]
-            + [(i, "next", False) for i in view.next if i.track_id is not None]
-            + [(i, "done", False) for i in view.done_today if i.track_id is not None],
-            "track_keys": _track_keys(conn),
+            "late_rows": [(i, "late", False) for i in view.late],
+            "today_rows": [(i, "today", i.id == view.next_item_id) for i in view.today]
+            + [(i, "done", False) for i in view.done_today],
+            "next_rows": [(i, "next", False) for i in view.next],
             "errors": errors or {},
             "form": form or {"title": "", "due_at": _default_due(now, settings.tz)},
             "capture_enabled": request.app.state.extractor is not None,
@@ -99,7 +88,9 @@ def _render_row(request: Request, item: Item) -> HTMLResponse:
     return request.app.state.templates.TemplateResponse(
         request,
         "_row.html",
-        {"item": item, "kind": kind, "is_next": False, "track_keys": _track_keys(request.app.state.conn)},
+        {"item": item, "kind": kind, "is_next": False},
+        # The track page listens to this to refresh its progress bars and lists, which are outside the row.
+        headers={"HX-Trigger": "study-changed"} if item.track_id else None,
     )
 
 

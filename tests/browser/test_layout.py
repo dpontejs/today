@@ -156,3 +156,23 @@ def test_desktop_detail_panel_ends_at_the_viewport(server, page: Page, size):
         "() => [document.querySelector('.split-detail').getBoundingClientRect().bottom, innerHeight]"
     )
     assert bottom <= height + 1, f"detail panel ends at {bottom:.0f}px, viewport is {height}px"
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_completing_study_item_updates_progress_and_keeps_scroll(server, page: Page, size):
+    base, ids = server
+    _open(page, f"{base}/studies/{ids['track']}", size)
+    scroll = "() => document.querySelector('.split-detail').scrollTop + scrollY"
+    button = page.locator("#study-items .check:not(.is-checked)").nth(10)
+    item_id = button.locator("xpath=..").get_attribute("id")
+    button.scroll_into_view_if_needed()
+    before = page.evaluate(scroll)
+    assert before > 0
+
+    button.click()
+    page.locator("#study-progress", has_text="5/24").wait_for()
+    page.locator("#study-tracks", has_text="5/24").wait_for(state="attached")
+    assert abs(page.evaluate(scroll) - before) < 100
+
+    page.locator(f"#{item_id} .check.is-checked").click()
+    page.locator("#study-progress", has_text="4/24").wait_for()

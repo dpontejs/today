@@ -32,7 +32,8 @@ def _local_midnight(day: date, tz: ZoneInfo) -> datetime:
 
 def _items_between(conn: sqlite3.Connection, start: datetime, end: datetime) -> list[Item]:
     rows = conn.execute(
-        "SELECT * FROM items WHERE due_at >= ? AND due_at < ? ORDER BY due_at, id", (to_db(start), to_db(end))
+        "SELECT * FROM items WHERE track_id IS NULL AND due_at >= ? AND due_at < ? ORDER BY due_at, id",
+        (to_db(start), to_db(end)),
     ).fetchall()
     return [row_to_item(r) for r in rows]
 

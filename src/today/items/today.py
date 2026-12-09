@@ -1,4 +1,6 @@
-"""The Today view: open items split into late / today / next, by the user's local calendar day."""
+"""The Today view: open items split into late / today / next, by the user's local calendar day.
+
+Study items (those with a track) are not part of the routine: they live only in the Studies tab."""
 
 import sqlite3
 from dataclasses import dataclass
@@ -26,7 +28,9 @@ def local_day_bounds(now: datetime, tz: ZoneInfo) -> tuple[datetime, datetime]:
 
 
 def _select(conn: sqlite3.Connection, where: str, params: tuple, order: str = "due_at") -> list[Item]:
-    rows = conn.execute(f"SELECT * FROM items WHERE {where} ORDER BY {order}, id", params).fetchall()
+    rows = conn.execute(
+        f"SELECT * FROM items WHERE track_id IS NULL AND {where} ORDER BY {order}, id", params
+    ).fetchall()
     return [row_to_item(r) for r in rows]
 
 
@@ -48,7 +52,7 @@ def build_today(
         today=today,
         next=upcoming,
         done_today=done_today,
-        next_item_id=next((i.id for i in today if i.track_id is None), None),  # study items have their block
+        next_item_id=today[0].id if today else None,
     )
 
 

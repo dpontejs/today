@@ -1,7 +1,8 @@
 """Studies tab (feature 11): tracks (course, certification, book) with progress, domains and their items.
 
 Items are assigned to tracks through MCP (`create_items`/`update_item` with `track_id`); this page creates
-tracks and moves them between statuses. Tracks are never deleted: `dropped` puts them at the end."""
+tracks, moves them between statuses and is the only one where study items show up and are completed.
+Tracks are never deleted: `dropped` puts them at the end."""
 
 from datetime import date
 from typing import Annotated
@@ -10,6 +11,7 @@ from fastapi import APIRouter, Depends, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from today.auth import require_session
+from today.items.today import row_kind
 from today.studies import notebook as nb
 from today.studies import repo
 
@@ -22,13 +24,14 @@ def _render(
     request: Request, status_code: int = 200, selected=None, pending: bool = False, **context
 ) -> HTMLResponse:
     conn = request.app.state.conn
-    today = request.app.state.clock().astimezone(request.app.state.settings.tz).date()
+    now, tz = request.app.state.clock(), request.app.state.settings.tz
+    today = now.astimezone(tz).date()
     tracks = repo.list_tracks(conn)
     detail = None
     if selected is not None:
         detail = {
             "domains": repo.list_domains(conn, selected.id),
-            "items": repo.track_items(conn, selected.id),
+            "rows": [(i, row_kind(i, now, tz)) for i in repo.track_items(conn, selected.id)],
         }
         if selected.kind == "certification":
             detail |= {

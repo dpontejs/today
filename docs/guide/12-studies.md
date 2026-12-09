@@ -4,13 +4,13 @@
 
 - **Ownership as a column, not a convention.** Study items used to be recognized by their `source_key` prefix
   (`roadmap:MC:*`). That works until one item is created by hand or by a different import. A nullable
-  `items.track_id` makes ownership explicit, and everything else (the Estudo block, progress, the track page)
+  `items.track_id` makes ownership explicit, and everything else (the routine views, progress, the track page)
   reads that one column. `ON DELETE SET NULL` is a safety net only: the app never deletes tracks, it moves
   them to `dropped`.
-- **One builder, two views.** `build_today` still returns every open item, so MCP `list_items`, push reminders
-  and the calendar did not change. Only the Today route partitions the buckets by `track_id`. The one rule that
-  moved into `build_today` is `next_item_id`, which now skips study items so the highlighted "next" is always
-  in the main list.
+- **Filter at the source, not in each view.** At first only the Today route split items by `track_id`, so study
+  items still leaked into the push, the 08:00 summary, the badge and the calendar. Now `build_today` and the
+  calendar query leave them out, `deliver_due` never sends their reminders, and the track page is the only place
+  that lists and completes them (feature 12).
 - **Idempotent upsert by a human key.** `upsert_track(key="MC", …)` can be run again from any Claude session
   without creating duplicates. On an existing track `None` means "keep", `""` clears a text field and
   `domains` replaces the list. The same call is safe to repeat after a partial import.
@@ -50,8 +50,8 @@ MCP: `add_attempt(track_id, source, taken_at, correct, total, by_domain={"1": [1
 
 ## Exercises
 
-1. Show, on the track page, the next three open items with their reminders.
-2. Add `paused` tracks' items to the main lists instead of the Estudo block (a paused study is not a goal today).
+1. Show, on the track page, the next three open items with their notes.
+2. Find every query that reads `items` and say which area (routine or studies) each one belongs to.
 
 ## Read next
 
