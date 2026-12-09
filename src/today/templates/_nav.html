@@ -1,18 +1,25 @@
-<nav class="nav" aria-label="{{ t('nav_label') }}">
+{#- hx-boost off: each area has its own scripts in <head>, and a boosted link swaps only the body. -#}
+<nav class="nav" aria-label="{{ t('nav_label') }}" hx-boost="false">
   <ul class="nav-group">
-    {% for section, active in nav_routine %}
-    <li><a href="{{ section.path }}"{% if active %} aria-current="page"{% endif %}>{{ t(section.label_key) }}</a></li>
+    {% for area, active, tabs in nav_areas %}
+    <li>
+      <a class="nav-area{% if active %} is-active{% endif %}" href="{{ area.path }}"{% if active and not tabs %} aria-current="page"{% endif %}>{{ t(area.label_key) }}</a>
+      {% if tabs %}
+      <ul class="nav-sub">
+        {% for tab, current in tabs %}<li><a href="{{ tab.path }}"{% if current %} aria-current="page"{% endif %}>{{ t(tab.label_key) }}</a></li>{% endfor %}
+      </ul>
+      {% endif %}
+    </li>
     {% endfor %}
   </ul>
-  {% if nav_career %}
-  <details class="nav-more{% if nav_career | selectattr(1) | list %} is-active{% endif %}">
-    <summary>{{ t("more") }}</summary>
-    <ul class="nav-group">
-      {% for section, active in nav_career %}
-      <li><a href="{{ section.path }}"{% if active %} aria-current="page"{% endif %}>{{ t(section.label_key) }}</a></li>
-      {% endfor %}
-      <li class="nav-lang">{% include "_lang_switch.html" %}</li>
-    </ul>
-  </details>
-  {% endif %}
+  <div class="nav-lang">{% include "_lang_switch.html" %}</div>
 </nav>
+{# Phone only: tabs of the current area and the language switch, which do not fit in the bottom bar. #}
+<div class="nav-top" hx-boost="false">
+  {% for area, active, tabs in nav_areas if active and tabs %}
+  <nav class="nav-tabs" aria-label="{{ t(area.label_key) }}">
+    {% for tab, current in tabs %}<a href="{{ tab.path }}"{% if current %} aria-current="page"{% endif %}>{{ t(tab.label_key) }}</a>{% endfor %}
+  </nav>
+  {% endfor %}
+  {% include "_lang_switch.html" %}
+</div>

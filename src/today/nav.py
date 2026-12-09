@@ -1,33 +1,35 @@
-"""The app's sections, declared once. Every page gets them through a Jinja context processor.
+"""The app's areas, declared once. Every page gets them through a Jinja context processor.
 
-Routine sections live in the bottom bar (phone) and the top of the sidebar (desktop). Career sections go
-under MORE on the phone and in a second group on the sidebar; while there are none, MORE is not rendered.
-A new feature adds one `Section(..., group="career")` to `SECTIONS`.
-"""
+An area is a link in the bottom bar (phone) and in the sidebar (desktop). An area with `tabs` groups several
+pages: they show at the top of those pages on the phone and under the area in the sidebar."""
 
 from dataclasses import dataclass
-from typing import Literal
 
 from fastapi import Request
 
 
 @dataclass(frozen=True)
 class Section:
-    key: str
     path: str
     label_key: str
-    group: Literal["routine", "career"]
     # Other paths that render this section's page, e.g. the Today page re-rendered by a failed POST /items.
     also: tuple[str, ...] = ()
+    tabs: tuple["Section", ...] = ()
 
 
-SECTIONS: list[Section] = [
-    Section(key="today", path="/", label_key="tab_today", group="routine", also=("/items",)),
-    Section(key="calendar", path="/calendar", label_key="tab_calendar", group="routine"),
-    Section(key="notes", path="/notes", label_key="tab_notes", group="routine"),
-    Section(key="jobs", path="/jobs", label_key="tab_jobs", group="career"),
-    Section(key="projects", path="/projects", label_key="tab_projects", group="career"),
-    Section(key="studies", path="/studies", label_key="tab_studies", group="career"),
+AREAS: list[Section] = [
+    Section(
+        path="/",
+        label_key="tab_routine",
+        tabs=(
+            Section(path="/", label_key="tab_today", also=("/items",)),
+            Section(path="/calendar", label_key="tab_calendar"),
+            Section(path="/notes", label_key="tab_notes"),
+        ),
+    ),
+    Section(path="/projects", label_key="tab_projects"),
+    Section(path="/studies", label_key="tab_studies"),
+    Section(path="/jobs", label_key="tab_jobs"),
 ]
 
 
@@ -38,14 +40,12 @@ def _matches(prefix: str, path: str) -> bool:
 
 
 def is_active(section: Section, path: str) -> bool:
+    if section.tabs:
+        return any(is_active(tab, path) for tab in section.tabs)
     return any(_matches(p, path) for p in (section.path, *section.also))
 
 
 def nav_context(request: Request) -> dict:
-    """Jinja context processor: sections split by group, each paired with whether it is the current page."""
+    """Jinja context processor: (area, is it active, [(tab, is it the current page)])."""
     path = request.url.path
-    entries = [(s, is_active(s, path)) for s in SECTIONS]
-    return {
-        "nav_routine": [e for e in entries if e[0].group == "routine"],
-        "nav_career": [e for e in entries if e[0].group == "career"],
-    }
+    return {"nav_areas": [(a, is_active(a, path), [(t, is_active(t, path)) for t in a.tabs]) for a in AREAS]}

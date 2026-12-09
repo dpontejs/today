@@ -1,7 +1,7 @@
 # 12 · Compartments: routine, projects, studies and jobs stop mixing
 
 - **Date:** 2026-12-09
-- **Status:** C1 delivered (PR #26) · C2 in review · C3 to do
+- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 in review
 - **Depends on:** [10](10-projects.md), [11](11-studies.md) (replaces its "Estudo" block on Today)
 - **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation (one PR each, in this order)
 

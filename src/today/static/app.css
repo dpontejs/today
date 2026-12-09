@@ -327,7 +327,7 @@ input[aria-invalid="true"] { border-color: var(--late); }
 .manual > summary::-webkit-details-marker { display: none; }
 .manual[open] > summary { margin-bottom: 8px; }
 
-/* Navigation: bottom bar on the phone, left sidebar from 900px. Sections come from today/nav.py. */
+/* Navigation: bottom bar on the phone, left sidebar from 900px. Areas come from today/nav.py. */
 .nav {
   position: fixed;
   left: 0;
@@ -341,8 +341,8 @@ input[aria-invalid="true"] { border-color: var(--late); }
   border-top: 1px solid var(--rule);
 }
 .nav-group { display: flex; flex: 1; margin: 0; padding: 0; list-style: none; }
-.nav-group li { flex: 1; display: flex; }
-.nav a, .nav-more > summary {
+.nav-group > li { flex: 1; display: flex; }
+.nav a {
   flex: 1;
   display: flex;
   align-items: center;
@@ -354,26 +354,26 @@ input[aria-invalid="true"] { border-color: var(--late); }
   letter-spacing: 0.14em;
   border-top: 2px solid transparent;
   margin-top: -1px;
-  cursor: pointer;
 }
-.nav a[aria-current="page"] { color: var(--ink); border-top-color: var(--accent); }
-.nav a:focus-visible, .nav-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.nav-more { flex: 0 0 25%; display: flex; position: relative; }
-.nav-more > summary { list-style: none; }
-.nav-more > summary::-webkit-details-marker { display: none; }
-.nav-more[open] > summary { color: var(--ink); }
-.nav-more.is-active > summary { color: var(--ink); border-top-color: var(--accent); }
-.nav-more > .nav-group {
-  position: absolute;
-  right: 0;
-  bottom: 100%;
-  min-width: 180px;
-  flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--rule);
+.nav .nav-area.is-active { color: var(--ink); border-top-color: var(--accent); }
+.nav a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.nav-sub, .nav-lang { display: none; }
+/* Phone: tabs of the area and language switch, at the top of the page */
+.nav-top { display: flex; justify-content: space-between; align-items: center; min-height: 44px; }
+/* Without tabs the switch floats beside the page title instead of taking a row. */
+.nav-top:not(:has(.nav-tabs)) { position: absolute; top: calc(env(safe-area-inset-top) + 18px); right: var(--gutter); }
+.nav-tabs { display: flex; gap: 20px; }
+.nav-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  border-bottom: 2px solid transparent;
 }
-.nav-more > .nav-group a { justify-content: flex-start; padding: 0 16px; border-top: 0; margin: 0; min-height: 48px; }
-.nav-more > .nav-group a[aria-current="page"] { border-left: 2px solid var(--accent); }
+.nav-tabs a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
 
 /* List + detail (_split.html): one column on the phone, the detail replacing the list when present */
 .split-has-detail .split-list { display: none; }
@@ -405,14 +405,13 @@ input[aria-invalid="true"] { border-color: var(--late); }
     border-right: 1px solid var(--rule);
   }
   .nav-group { flex: 0 0 auto; flex-direction: column; }
+  .nav-group > li { flex-direction: column; }
   .nav a { justify-content: flex-start; padding: 0 var(--gutter); border-top: 0; margin: 0; border-left: 2px solid transparent; }
-  .nav a[aria-current="page"] { border-left-color: var(--accent); }
-  /* Career group: always listed under a rule, no MORE toggle. */
-  .nav-more { flex: 0 0 auto; flex-direction: column; padding-top: 14px; border-top: 1px solid var(--rule); }
-  .nav-more > summary { display: none; }
-  .nav-more::details-content { content-visibility: visible; }
-  .nav-more > .nav-group { position: static; min-width: 0; background: none; border: 0; }
-  .nav-more > .nav-group a { padding: 0 var(--gutter); }
+  .nav a[aria-current="page"] { color: var(--ink); border-left-color: var(--accent); }
+  .nav-sub { display: block; margin: 0 0 8px; padding: 0; list-style: none; }
+  .nav-sub a { padding-left: calc(var(--gutter) + 16px); }
+  .nav-lang { display: block; padding-top: 14px; border-top: 1px solid var(--rule); }
+  .nav-top { display: none; }
   .split { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 28px; }
   .split-has-detail .split-list { display: block; }
   .split-back { display: none; }
@@ -621,11 +620,6 @@ textarea[aria-invalid="true"] { border-color: var(--late); }
 .board-wide .job-row { padding: 12px 0; }
 .job-detail .section-head { margin-top: 18px; margin-bottom: 6px; }
 .job-verdict { margin-bottom: 28px; }
-.nav-lang { border-top: 1px solid var(--rule); margin-top: 8px; }
-.nav-lang .link-button { min-height: 48px; padding: 0 16px; }
-@media (min-width: 900px) {
-  .nav-lang .link-button { padding: 0 var(--gutter); }
-}
 
 /* Studies (feature 11) */
 .study-new-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
