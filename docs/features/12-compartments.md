@@ -1,9 +1,9 @@
 # 12 · Compartments: routine, projects, studies and jobs stop mixing
 
 - **Date:** 2026-12-09
-- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 in review
+- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 in review (replaces the screen, the stages and the card tools of C2)
 - **Depends on:** [10](10-projects.md), [11](11-studies.md) (replaces its "Estudo" block on Today)
-- **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation (one PR each, in this order)
+- **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation · C4 board with tabs and tags (one PR each, in this order)
 
 ## Goal
 
@@ -13,7 +13,7 @@ shows what comes next.
 
 ## Out of scope
 
-Dates, reminders, labels or assignees on cards; drag and drop; a "doing" column; sync with GitHub/GitLab;
+Dates, reminders or assignees on cards; sync with GitHub/GitLab;
 automatic conversion of notes (paste the list into the board, or ask Claude through MCP).
 
 ## Approaches
@@ -57,6 +57,21 @@ for one person).
 - Today, Calendar and Notes are tabs inside Rotina; `/` stays Today and no URL changes. The sidebar shows the
   three under ROTINA. The language switch stays reachable from every page.
 
+## Contracts — C4 board with tabs and tags
+
+- `/projects` opens the first open project. Every page of the area has one tab per open project and `+` at the end
+  (`/projects/new`, which also lists the closed ones). Idea evaluation and status live in `/projects/{id}/about`.
+- Columns `backlog` · `doing` · `done`. Cards have `title`, `description` and free tags (`card_tags`: lowercase,
+  without `#`, up to 10 per card), chosen over a managed list of labels because one person and Claude create them
+  while working. `?tag=` filters the board and every action keeps the filter.
+- A card created or moved without a place goes to the top. Dragging sends `POST …/move` with `stage` and `after`
+  (the card above, 0 = top), which is right even with the board filtered. Saving an open card writes only the fields
+  that were edited, so it never undoes what Claude changed meanwhile. On the phone the open card has one button
+  per column. `GET …/cards/{cid}` is the board with the card open.
+- Migration 012: cards 1 to 84 (copied from notes) become `done`; "Medidor:" and "Prancheta:" become tags.
+- MCP: `add_cards(project_id, cards=[{title, description, tags}], stage)`, `update_card(id, title, description, tags,
+  stage, position)`; `get_project` gains `tags`. `repo_url` tells Claude which board belongs to a repository.
+
 ## Acceptance criteria (as tests)
 
 - [ ] C1 `test_today_page_has_no_study_items` (late, today, next and done); `test_calendar_ignores_study_items`
@@ -69,6 +84,10 @@ for one person).
 - [ ] C2 `test_card_of_another_project_is_404`; `test_cards_require_session`
 - [ ] C2 `test_mcp_creates_project_and_cards`; `test_mcp_notes_roundtrip`
 - [ ] C3 `test_four_areas_on_every_page`; `test_routine_tabs_only_inside_routine`
+- [ ] C4 `test_one_tab_per_open_project_and_plus_at_the_end`; `test_filter_by_tag_survives_every_action`
+- [ ] C4 `test_dragged_card_goes_below_the_one_above_it`; `test_edit_card_and_move_it_with_the_column_buttons`
+- [ ] C4 `test_migration_turns_copied_notes_into_done_cards_with_tags`; `test_mcp_creates_project_and_cards`
+- [ ] C4 in the browser: drag, failed move, drafts, filter, phone (`tests/browser/test_layout.py`)
 - [ ] C2, C3 new pages covered by `tests/browser/test_layout.py` (no sideways overflow, phone and desktop)
 
 ## End-to-end check

@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
+from starlette.routing import Match
 
 LANGS = ("en", "pt")
 DEFAULT_LANG = "en"
@@ -158,14 +159,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "study_type_trap": "trap",
         "study_type_unset": "no type",
         "projects_title": "PROJECTS",
-        "projects_hint": "A board per project: what you noticed and what comes next.",
-        "projects_empty": "No projects yet.",
         "project_name": "Project name",
         "project_idea": "IDEA",
         "project_idea_placeholder": "Idea (optional): what you want to build, with which stack, in how long. "
         "It is compared with your profile and the gaps of the jobs.",
         "project_invalid": "Give the project a name (the idea, if any, up to 5000 characters).",
-        "project_evaluate": "CREATE",
         "project_reevaluate": "EVALUATE AGAIN",
         "project_evaluating": "Evaluating… this can take a minute.",
         "project_pending": "Evaluation pending: the analyst did not answer. Try again in a while.",
@@ -181,27 +179,33 @@ STRINGS: dict[str, dict[str, str]] = {
         "project_set_active": "START",
         "project_set_done": "DONE",
         "project_set_dropped": "DROP",
-        "project_idea_invalid": "Describe the idea (up to 5000 characters).",
-        "project_evaluation": "IDEA EVALUATION",
-        "cards_stage_inbox": "NOTED",
-        "cards_stage_next": "NEXT",
+        "project_new": "New project",
+        "project_create": "CREATE",
+        "project_board": "BOARD",
+        "project_about": "ABOUT",
+        "projects_closed": "CLOSED PROJECTS",
+        "cards_stage_backlog": "BACKLOG",
+        "cards_stage_doing": "IN PROGRESS",
         "cards_stage_done": "DONE",
         "cards_new": "New cards, one per line",
-        "cards_placeholder": "What did you notice? Paste a list: each line becomes a card.",
-        "cards_add": "NOTE",
-        "cards_invalid": "Write 1 to 100 lines, up to 500 characters each.",
-        "card_invalid": "Write 1 to 500 characters.",
-        "card_to_next": "→ NEXT",
-        "card_to_done": "✓ DONE",
-        "card_to_inbox": "← NOTED",
-        "card_reopen": "← NEXT",
-        "card_up": "Move up: {title}",
-        "card_edit": "EDIT",
-        "card_body": "Card text",
+        "cards_placeholder": "New card. A pasted list makes one card per line.",
+        "cards_add": "ADD",
+        "cards_add_to": "New card in {stage}",
+        "cards_invalid": "Write 1 to 100 lines of up to 500 characters, and up to 10 tags of up to 30.",
+        "tags_all": "all",
+        "card_title": "TITLE",
+        "card_description": "DESCRIPTION",
+        "card_tags": "Tags, separated by commas",
+        "card_close": "Close",
+        "card_to_top": "TO THE TOP",
+        "card_save_and_move": "SAVE AND MOVE TO",
+        "card_invalid": "Title: 1 to 500 characters. Description: up to 5000. Up to 10 tags of up to 30.",
+        "card_discard_confirm": "Discard the text you have not saved?",
+        "project_idea_invalid": "Describe the idea (up to 5000 characters).",
+        "project_evaluation": "IDEA EVALUATION",
         "card_save": "SAVE",
         "card_delete": "DELETE",
         "card_delete_confirm": "Delete this card?",
-        "cards_empty": "Nothing here.",
         "tab_jobs": "JOBS",
         "jobs_title": "JOBS",
         "view_review": "TO REVIEW",
@@ -396,14 +400,11 @@ STRINGS: dict[str, dict[str, str]] = {
         "study_type_trap": "pegadinha",
         "study_type_unset": "sem tipo",
         "projects_title": "PROJETOS",
-        "projects_hint": "Um board por projeto: o que você anotou e o que vem a seguir.",
-        "projects_empty": "Nenhum projeto ainda.",
         "project_name": "Nome do projeto",
         "project_idea": "IDEIA",
         "project_idea_placeholder": "Ideia (opcional): o que você quer construir, com que stack, em quanto "
         "tempo. Ela é comparada com o seu perfil e as lacunas das vagas.",
         "project_invalid": "Dê um nome ao projeto (a ideia, se houver, até 5000 caracteres).",
-        "project_evaluate": "CRIAR",
         "project_reevaluate": "AVALIAR DE NOVO",
         "project_evaluating": "Avaliando… pode levar um minuto.",
         "project_pending": "Avaliação pendente: o analista não respondeu. Tente de novo daqui a pouco.",
@@ -419,27 +420,33 @@ STRINGS: dict[str, dict[str, str]] = {
         "project_set_active": "COMEÇAR",
         "project_set_done": "CONCLUIR",
         "project_set_dropped": "ABANDONAR",
+        "project_new": "Novo projeto",
+        "project_create": "CRIAR",
+        "project_board": "BOARD",
+        "project_about": "SOBRE",
+        "projects_closed": "PROJETOS ENCERRADOS",
+        "cards_stage_backlog": "BACKLOG",
+        "cards_stage_doing": "EM IMPLEMENTAÇÃO",
+        "cards_stage_done": "FEITOS",
+        "cards_new": "Novos cards, um por linha",
+        "cards_placeholder": "Novo card. Uma lista colada vira um card por linha.",
+        "cards_add": "ADICIONAR",
+        "cards_add_to": "Novo card em {stage}",
+        "cards_invalid": "Escreva de 1 a 100 linhas com até 500 caracteres, e até 10 tags com até 30.",
+        "tags_all": "todas",
+        "card_title": "TÍTULO",
+        "card_description": "DESCRIÇÃO",
+        "card_tags": "Tags, separadas por vírgula",
+        "card_close": "Fechar",
+        "card_to_top": "PARA O TOPO",
+        "card_save_and_move": "SALVAR E MOVER PARA",
+        "card_invalid": "Título: de 1 a 500 caracteres. Descrição: até 5000. Até 10 tags com até 30.",
+        "card_discard_confirm": "Descartar o texto que você não salvou?",
         "project_idea_invalid": "Descreva a ideia (até 5000 caracteres).",
         "project_evaluation": "AVALIAÇÃO DA IDEIA",
-        "cards_stage_inbox": "ANOTADO",
-        "cards_stage_next": "PRÓXIMOS",
-        "cards_stage_done": "FEITO",
-        "cards_new": "Novos cards, um por linha",
-        "cards_placeholder": "O que você percebeu? Cole uma lista: cada linha vira um card.",
-        "cards_add": "ANOTAR",
-        "cards_invalid": "Escreva de 1 a 100 linhas, com até 500 caracteres cada.",
-        "card_invalid": "Escreva de 1 a 500 caracteres.",
-        "card_to_next": "→ PRÓXIMOS",
-        "card_to_done": "✓ FEITO",
-        "card_to_inbox": "← ANOTADO",
-        "card_reopen": "← PRÓXIMOS",
-        "card_up": "Subir: {title}",
-        "card_edit": "EDITAR",
-        "card_body": "Texto do card",
         "card_save": "SALVAR",
         "card_delete": "APAGAR",
         "card_delete_confirm": "Apagar este card?",
-        "cards_empty": "Nada aqui.",
         "tab_jobs": "VAGAS",
         "jobs_title": "VAGAS",
         "view_review": "PARA AVALIAR",
@@ -615,6 +622,16 @@ def i18n_context(request: Request) -> dict:
 router = APIRouter()
 
 
+def _page_for(request: Request, path: str) -> str:
+    """`path` or its closest parent that opens with GET: a rejected form leaves a POST-only URL behind."""
+    while path != "/":
+        scope = {**request.scope, "method": "GET", "path": path}
+        if any(route.matches(scope)[0] == Match.FULL for route in request.app.routes):
+            return path
+        path = path.rpartition("/")[0] or "/"
+    return path
+
+
 @router.get("/lang/{code}")
 def switch_lang(request: Request, code: str) -> RedirectResponse:
     if code not in LANGS:
@@ -622,7 +639,9 @@ def switch_lang(request: Request, code: str) -> RedirectResponse:
     # Go back to the page the switch was clicked on, but only on this site (no open redirect).
     referer = urlsplit(request.headers.get("referer", ""))
     same_site = referer.netloc == request.url.netloc and referer.path.startswith("/")
-    target = referer.path + (f"?{referer.query}" if referer.query else "") if same_site else "/"
+    target = _page_for(request, referer.path) if same_site else "/"
+    if referer.query and target == referer.path:
+        target += f"?{referer.query}"
     response = RedirectResponse(target, status_code=303)
     response.set_cookie(
         LANG_COOKIE,

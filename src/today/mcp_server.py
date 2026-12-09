@@ -464,15 +464,26 @@ class ProjectOut(BaseModel):
     updated_at: str
 
 
+class CardIn(BaseModel):
+    title: str = Field(description=f"One line, up to {cards_repo.MAX_TITLE} characters")
+    description: str = Field(default="", description="Details: context, decisions, links to the PR")
+    tags: list[str] = Field(
+        default=[], description="Free tags; reuse the project's (get_project) when they fit"
+    )
+
+
 class CardOut(BaseModel):
     id: int
     project_id: int
-    body: str
-    stage: Literal["inbox", "next", "done"] = Field(description="inbox: noticed; next: to do, in order; done")
+    title: str
+    description: str
+    stage: Literal["backlog", "doing", "done"]
+    tags: list[str]
 
 
 class ProjectDetail(ProjectOut):
-    cards: list[CardOut] = Field(description="The board: inbox, next, done, each in order")
+    tags: list[str] = Field(description="Tags in use on the board, the most used first")
+    cards: list[CardOut] = Field(description="The board: backlog, doing, done, each from the top")
 
 
 class NoteOut(BaseModel):
@@ -516,7 +527,7 @@ def get_project(conn: sqlite3.Connection, project_id: int) -> dict:
     if project is None:
         raise ValueError(f"project {project_id} not found")
     board = [_card_out(c) for c in cards_repo.list_cards(conn, project_id)]
-    return {**_project_out(project), "cards": board}
+    return {**_project_out(project), "tags": cards_repo.list_tags(conn, project_id), "cards": board}
 
 
 def create_project(
@@ -534,28 +545,25 @@ def create_project(
 
 
 def _card_out(card: cards_repo.Card) -> dict:
-    return {f: getattr(card, f) for f in ("id", "project_id", "body", "stage")}
+    return {
+        **{f: getattr(card, f) for f in ("id", "project_id", "title", "description", "stage")},
+        "tags": list(card.tags),
+    }
 
 
 def add_cards(
-    conn: sqlite3.Connection, project_id: int, bodies: list[str], now: datetime, stage: str = "inbox"
+    conn: sqlite3.Connection, project_id: int, new: list[CardIn], now: datetime, stage: str = "backlog"
 ) -> list[dict]:
     get_project(conn, project_id)
-    lines = cards_repo.parse_lines("\n".join(bodies))
-    return [_card_out(c) for c in cards_repo.add_cards(conn, project_id, lines, now, stage)]
+    drafts = [cards_repo.NewCard(c.title, c.description, c.tags) for c in new]
+    return [_card_out(c) for c in cards_repo.add_cards(conn, project_id, drafts, now, stage)]
 
 
-def update_card(
-    conn: sqlite3.Connection,
-    card_id: int,
-    now: datetime,
-    body: str | None = None,
-    stage: str | None = None,
-    position: int | None = None,
-) -> dict:
-    if body is None and stage is None and position is None:
-        raise ValueError("nothing to update: pass body, stage or position")
-    return _card_out(cards_repo.update_card(conn, card_id, now, body=body, stage=stage, position=position))
+def update_card(conn: sqlite3.Connection, card_id: int, now: datetime, changes: dict) -> dict:
+    changes = {k: v for k, v in changes.items() if v is not None}
+    if not changes:
+        raise ValueError("nothing to update: pass title, description, tags, stage or position")
+    return _card_out(cards_repo.update_card(conn, card_id, now, **changes))
 
 
 def delete_card(conn: sqlite3.Connection, card_id: int) -> dict:
@@ -628,8 +636,9 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "After each collection every new role is scored 0-100 against the user's profile "
             "(get_profile/set_profile): list_jobs(min_score=70) returns the strong ones, best first. "
             "Projects (personal and work), each with a board of cards: create_project, list_projects, "
-            "get_project (with its cards), update_project, add_cards, update_card, delete_card. Something "
-            "noticed about a project is a card there, not an item: items are for what has a date. "
+            "get_project (with its cards), update_project, add_cards, update_card, delete_card. "
+            "repo_url tells which project a repository belongs to. A task being worked on is a card in "
+            "doing, moved to done when finished; items are only for what has a date. "
             "Free notes: list_notes, create_note, update_note, delete_note. get_gap_stats tells which "
             "gaps repeat in the jobs the user cares about; list_voice_samples/add_voice_sample hold "
             "texts the user approved, to write in their voice. "
@@ -779,25 +788,38 @@ def build_mcp(app: FastAPI) -> MCPServer:
     @server.tool(
         name="add_cards",
         description=(
-            f"Add cards to the end of a project's board, one line each (up to {cards_repo.MAX_LINES} cards, "
-            f"{cards_repo.MAX_BODY} characters). stage: inbox (noticed, default), next (to do) or done."
+            f"Add cards (up to {cards_repo.MAX_LINES}) to the top of a column of a project's board. stage: "
+            "backlog (default), doing (work started) or done."
         ),
     )
-    def add_cards_tool(project_id: int, bodies: list[str], stage: str = "inbox") -> list[CardOut]:
-        added = guarded(add_cards, state.conn, project_id, bodies, state.clock(), stage)
+    def add_cards_tool(project_id: int, cards: list[CardIn], stage: str = "backlog") -> list[CardOut]:
+        added = guarded(add_cards, state.conn, project_id, cards, state.clock(), stage)
         return [CardOut(**c) for c in added]
 
     @server.tool(
         name="update_card",
         description=(
-            "Edit a card: pass only what changes. stage: inbox, next or done; a card that changes stage goes "
-            "to the end of it unless position (1 = first) is given."
+            "Edit a card: pass only what changes. stage: backlog, doing or done; a card that changes column "
+            "goes to the top unless position (1 = top) is given. tags replaces them all ([] clears); "
+            "description replaces the whole text."
         ),
     )
     def update_card_tool(
-        id: int, body: str | None = None, stage: str | None = None, position: int | None = None
+        id: int,
+        title: str | None = None,
+        description: str | None = None,
+        tags: list[str] | None = None,
+        stage: str | None = None,
+        position: int | None = None,
     ) -> CardOut:
-        return CardOut(**guarded(update_card, state.conn, id, state.clock(), body, stage, position))
+        changes = {
+            "title": title,
+            "description": description,
+            "tags": tags,
+            "stage": stage,
+            "position": position,
+        }
+        return CardOut(**guarded(update_card, state.conn, id, state.clock(), changes))
 
     @server.tool(name="delete_card", description="Delete a card. Cannot be undone.")
     def delete_card_tool(id: int) -> Deleted:

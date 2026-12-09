@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ t("studies_title") }} · today{% endblock %}
 {% block head %}
-<!-- Swap 422 validation answers too (htmx 2 only swaps 2xx by default), as projects.html does. -->
+<!-- Swap 422 validation answers too (htmx 2 only swaps 2xx by default), as _projects_base.html does. -->
 <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":false},{"code":"...","swap":false}]}'>
 <script src="/static/htmx.min.js" defer></script>
 {% endblock %}

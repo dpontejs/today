@@ -1,0 +1,23 @@
+{% extends "_projects_base.html" %}
+{% block project %}
+<div class="project-page">
+  <h1 class="job-title">{{ t("project_new") }}</h1>
+  <form class="project-new" method="post" action="/projects" novalidate hx-disabled-elt="find button">
+    <label for="project-name" class="visually-hidden">{{ t("project_name") }}</label>
+    <input id="project-name" name="name" type="text" maxlength="120" placeholder="{{ t('project_name') }}" value="{{ draft.name or '' }}" autofocus
+           {% if error %}aria-invalid="true" aria-describedby="project-err"{% endif %}>
+    {% if error %}<p class="error" id="project-err" role="alert">{{ t(error) }}</p>{% endif %}
+    <details{% if draft.idea_md %} open{% endif %}>
+      <summary class="link-button">{{ t("project_evaluation") }}</summary>
+      <label for="project-idea" class="visually-hidden">{{ t("project_idea") }}</label>
+      <textarea id="project-idea" name="idea_md" rows="5" maxlength="5000" placeholder="{{ t('project_idea_placeholder') }}">{{ draft.idea_md or "" }}</textarea>
+    </details>
+    <button type="submit" class="btn-accent">{{ t("project_create") }}</button>
+    <p class="eyebrow htmx-indicator">{{ t("project_evaluating") }}</p>
+  </form>
+  {% if closed %}
+  <h2 class="section-head"><span>{{ t("projects_closed") }}</span><span>{{ closed | length }}</span></h2>
+  <ul class="job-list">{% for p in closed %}<li><a class="job-link" href="/projects/{{ p.id }}">{{ p.name }}</a> <span class="pill pill-quiet">{{ t("project_status_" ~ p.status) }}</span></li>{% endfor %}</ul>
+  {% endif %}
+</div>
+{% endblock %}

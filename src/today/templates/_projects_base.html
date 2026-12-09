@@ -1,0 +1,19 @@
+{# Pages of the Projects area: one tab per project and + at the end. Fill `project`. #}
+{% extends "base.html" %}
+{% block title %}{{ selected.name if selected else t("projects_title") }} · today{% endblock %}
+{% block head %}
+<!-- Swap 422 validation answers too (htmx 2 only swaps 2xx by default), as notes.html does; "error" lets board.js
+     undo a refused drag. No history cache: Back asks the server, so the board is never an old copy. -->
+<meta name="htmx-config" content='{"historyCacheSize":0,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":false},{"code":"...","swap":false,"error":true}]}'>
+<script src="/static/htmx.min.js" defer></script>
+{% endblock %}
+{% block body %}
+<main class="board board-projects" hx-boost="true">
+  {% include "_nav.html" %}
+  <nav class="project-tabs" id="project-tabs" aria-label="{{ t('projects_title') }}">
+    {% for p in tabs %}<a href="/projects/{{ p.id }}"{% if selected and selected.id == p.id %} aria-current="page"{% endif %}>{{ p.name }}</a>{% endfor %}
+    <a class="project-add" href="/projects/new" aria-label="{{ t('project_new') }}"{% if not selected %} aria-current="page"{% endif %}>+</a>
+  </nav>
+  {% block project %}{% endblock %}
+</main>
+{% endblock %}

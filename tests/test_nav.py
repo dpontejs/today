@@ -23,7 +23,7 @@ def nav_html(html: str) -> str:
     return match.group(0)
 
 
-PAGES = ("/", "/calendar", "/notes", "/projects", "/studies", "/jobs")
+PAGES = ("/", "/calendar", "/notes", "/projects/new", "/studies", "/jobs")
 
 
 def tabs_html(html: str) -> str:
@@ -56,9 +56,10 @@ def test_routine_tabs_only_inside_routine(client: TestClient):
 
 
 def test_one_current_page_and_one_active_area(client: TestClient):
-    for path, area in zip(PAGES, ("/", "/", "/", *PAGES[3:]), strict=True):
+    areas = ("/", "/", "/", "/projects", "/studies", "/jobs")
+    for path, area in zip(PAGES, areas, strict=True):
         html = nav_html(client.get(path).text)
-        assert re.findall(r'href="([^"]+)" aria-current="page"', html) == [path]
+        assert re.findall(r'href="([^"]+)" aria-current="page"', html) == [path.removesuffix("/new")]
         assert re.findall(r'<a class="nav-area is-active" href="([^"]+)"', html) == [area]
 
 

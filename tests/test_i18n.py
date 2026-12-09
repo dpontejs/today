@@ -123,6 +123,23 @@ def test_lang_switch_ignores_foreign_referer(app):
     assert response.headers["location"] == "/"
 
 
+@pytest.mark.parametrize(
+    ("page", "expected"),
+    [
+        ("/items", "/"),
+        ("/studies/7/attempts", "/studies/7"),
+        ("/projects/3/cards", "/projects/3"),
+        ("/projects/3/cards/9/move", "/projects/3/cards/9"),
+        ("/jobs?view=applied", "/jobs?view=applied"),
+    ],
+)
+def test_lang_switch_after_a_failed_form_goes_to_a_page_that_opens(app, page, expected):
+    """A rejected form leaves the browser on its POST-only URL; going back there would be a bare 405."""
+    anonymous = TestClient(app, base_url="https://testserver", follow_redirects=False)
+    response = anonymous.get("/lang/pt", headers={"Referer": f"https://testserver{page}"})
+    assert response.headers["location"] == expected
+
+
 def test_unknown_lang_is_404(app):
     anonymous = TestClient(app, base_url="https://testserver", follow_redirects=False)
     assert anonymous.get("/lang/xx").status_code == 404
