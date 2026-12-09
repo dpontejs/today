@@ -36,6 +36,7 @@ def _render(request: Request, status_code: int = 200, selected=None, **context) 
             "analyst_on": request.app.state.analyst is not None,
             "error": None,
             "draft": {},
+            "show_evaluation": False,
             "cards_error": None,
             "cards_draft": "",
             "card_error_id": None,
@@ -88,8 +89,8 @@ def create_project(
 
 
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_detail(request: Request, project_id: int) -> HTMLResponse:
-    return _render(request, selected=_found(request, project_id))
+def project_detail(request: Request, project_id: int, evaluation: str = "") -> HTMLResponse:
+    return _render(request, selected=_found(request, project_id), show_evaluation=evaluation == "1")
 
 
 @router.post("/projects/{project_id}/evaluate")
@@ -103,7 +104,7 @@ def reevaluate(request: Request, project_id: int, idea_md: Annotated[str, Form()
     if idea_md:
         repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), idea_md=idea_md)
     _evaluate(request, project_id)
-    return RedirectResponse(f"/projects/{project_id}", status_code=303)
+    return RedirectResponse(f"/projects/{project_id}?evaluation=1", status_code=303)
 
 
 @router.post("/projects/{project_id}/status")
@@ -165,8 +166,7 @@ def move_card(
 
 @router.post("/projects/{project_id}/cards/{card_id}/up")
 def card_up(request: Request, project_id: int, card_id: int) -> Response:
-    card = _card(request, project_id, card_id)
-    cards.move_up(request.app.state.conn, card, request.app.state.clock())
+    cards.move_up(request.app.state.conn, _card(request, project_id, card_id).id)
     return _board(project_id)
 
 

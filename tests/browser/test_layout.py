@@ -260,3 +260,45 @@ def test_adding_a_pasted_list_and_a_rejected_one(server, page: Page):
     page.locator("#cards-err").wait_for()
     assert page.input_value("#cards-text") == "y" * 501
     assert page.locator(".card").count() == 2
+
+
+def test_board_action_keeps_drafts_and_focus(server, page: Page):
+    base, ids = server
+    _open(page, f"{base}/projects/{ids['board']}", DESKTOPS[0])
+    inbox = page.locator(".card-inbox")
+    edited, moved = (inbox.nth(i).get_attribute("id") for i in (0, 3))
+    page.fill("#cards-text", "typed but not sent")
+    page.click(f"#{edited} summary")
+    page.fill(f"#{edited} textarea", "edited but not saved")
+
+    up = page.locator(f"#{moved} .card-up")
+    for place in (2, 1):  # twice in a row from the keyboard, without finding the button again
+        if place == 2:
+            up.focus()
+        page.keyboard.press("Enter")
+        page.locator(f".card-inbox:nth-child({place + 1})#{moved}").wait_for()
+        page.wait_for_function("id => document.activeElement.closest('.card')?.id === id", arg=moved)
+
+    assert page.input_value("#cards-text") == "typed but not sent"
+    assert page.input_value(f"#{edited} textarea") == "edited but not saved"
+    assert page.locator(f"#{edited} textarea").is_visible()
+
+    page.click(f"#{edited} .card-save")  # saving closes the editor and keeps the other draft
+    page.locator(f"#{edited} .card-body", has_text="edited but not saved").wait_for()
+    assert not page.locator(f"#{edited} textarea").is_visible()
+    page.wait_for_function("() => document.querySelector('#cards-text').value === 'typed but not sent'")
+
+
+def test_evaluating_keeps_the_card_draft(server, page: Page):
+    base, ids = server
+    _open(page, f"{base}/projects/{ids['board']}", DESKTOPS[0])
+    page.fill("#cards-text", "typed while it evaluates")
+    page.click("#evaluation summary")
+    page.fill("#idea-edit", "An idea")
+    page.evaluate(
+        "() => document.querySelector('#evaluation button').disabled = false"
+    )  # no analyst in tests
+    with page.expect_response(lambda r: "evaluation=1" in r.url):
+        page.click("#evaluation button")
+    page.locator("#evaluation .empty").wait_for()
+    assert page.input_value("#cards-text") == "typed while it evaluates"

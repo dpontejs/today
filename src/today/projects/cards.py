@@ -7,6 +7,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
+from today.db import transaction
 from today.jobs.repo import to_db
 
 STAGES = ("inbox", "next", "done")
@@ -67,19 +68,30 @@ def add_cards(
 ) -> list[Card]:
     """Add cards (from `parse_lines`) to the end of the stage."""
     _check_stage(stage)
-    last = conn.execute(
-        "SELECT COALESCE(MAX(position), 0) FROM project_cards WHERE project_id = ? AND stage = ?",
-        (project_id, stage),
-    ).fetchone()[0]
     stamp = to_db(now)
-    values = [(project_id, b, stage, last + i, stamp, stamp) for i, b in enumerate(bodies, start=1)]
-    rows = conn.execute(  # one statement: all the cards or none
-        "INSERT INTO project_cards (project_id, body, stage, position, created_at, updated_at) VALUES "
-        + ", ".join(["(?, ?, ?, ?, ?, ?)"] * len(values))
-        + " RETURNING *",
-        [v for row in values for v in row],
-    ).fetchall()
-    return sorted((Card(**dict(r)) for r in rows), key=lambda c: c.position)
+    with transaction(conn):
+        last = conn.execute(
+            "SELECT COALESCE(MAX(position), 0) FROM project_cards WHERE project_id = ? AND stage = ?",
+            (project_id, stage),
+        ).fetchone()[0]
+        ids = [
+            conn.execute(
+                "INSERT INTO project_cards (project_id, body, stage, position, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (project_id, body, stage, position, stamp, stamp),
+            ).lastrowid
+            for position, body in enumerate(bodies, start=last + 1)
+        ]
+    return [c for c in list_cards(conn, project_id) if c.id in ids]
+
+
+def _place(conn: sqlite3.Connection, card: Card, stage: str, position: int | None) -> None:
+    """Put the card at a place of the stage (1 = first, None = last) and renumber the stage."""
+    ids = [c.id for c in list_cards(conn, card.project_id) if c.stage == stage and c.id != card.id]
+    ids.insert(len(ids) if position is None else position - 1, card.id)
+    conn.executemany(
+        "UPDATE project_cards SET position = ? WHERE id = ?", [(n, i) for n, i in enumerate(ids, start=1)]
+    )
 
 
 def update_card(
@@ -93,34 +105,36 @@ def update_card(
 ) -> Card:
     """Change only what is given. `position` is the place in the stage (1 = first); a card that changes stage
     without it goes to the end."""
-    card = get_card(conn, card_id)
-    if card is None:
-        raise ValueError(f"card {card_id} not found")
     if position is not None and position < 1:
         raise ValueError("position starts at 1")
-    body = card.body if body is None else _check_body(body)
-    stage = stage or card.stage
-    _check_stage(stage)
-    conn.execute(
-        "UPDATE project_cards SET body = ?, stage = ?, updated_at = ? WHERE id = ?",
-        (body, stage, to_db(now), card_id),
-    )
-    if stage != card.stage or position is not None:
-        others = [c.id for c in list_cards(conn, card.project_id) if c.stage == stage and c.id != card_id]
-        others.insert(len(others) if position is None else position - 1, card_id)
-        conn.executemany(
-            "UPDATE project_cards SET position = ? WHERE id = ?",
-            [(place, other_id) for place, other_id in enumerate(others, start=1)],
+    if stage is not None:
+        _check_stage(stage)
+    if body is not None:
+        body = _check_body(body)
+    with transaction(conn):
+        card = get_card(conn, card_id)
+        if card is None:
+            raise ValueError(f"card {card_id} not found")
+        new_stage = stage or card.stage
+        conn.execute(
+            "UPDATE project_cards SET body = ?, stage = ?, updated_at = ? WHERE id = ?",
+            (body or card.body, new_stage, to_db(now), card_id),
         )
-    updated = get_card(conn, card_id)
+        if new_stage != card.stage or position is not None:
+            _place(conn, card, new_stage, position)
+        updated = get_card(conn, card_id)
     assert updated is not None
     return updated
 
 
-def move_up(conn: sqlite3.Connection, card: Card, now: datetime) -> None:
+def move_up(conn: sqlite3.Connection, card_id: int) -> None:
     """Swap with the previous card of the stage; the first one stays."""
-    ids = [c.id for c in list_cards(conn, card.project_id) if c.stage == card.stage]
-    update_card(conn, card.id, now, position=max(ids.index(card.id), 1))
+    with transaction(conn):
+        card = get_card(conn, card_id)
+        if card is None:
+            return
+        ids = [c.id for c in list_cards(conn, card.project_id) if c.stage == card.stage]
+        _place(conn, card, card.stage, max(ids.index(card_id), 1))
 
 
 def delete_card(conn: sqlite3.Connection, card_id: int) -> bool:

@@ -1,4 +1,5 @@
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import pytest
@@ -143,3 +144,24 @@ def test_update_card_to_a_position(db, client, board):
     assert stage(db, "next") == ["a", "c"]
     with pytest.raises(ValueError, match="position"):
         cards.update_card(db, 1, NOW, position=0)
+
+
+def test_parallel_moves_keep_text_and_order(client, db, board):
+    """Requests run in worker threads: two at once (MCP and a click) must not mix their reads and writes."""
+    with ThreadPoolExecutor(4) as pool:
+        for _ in range(40):
+            project = pr.create_project(db, "x", "", NOW)
+            cards.add_cards(db, project, ["first", "second"], NOW, "next")
+            ids = [c.id for c in cards.add_cards(db, project, ["a", "b", "c", "d"], NOW)]
+            url = f"/projects/{project}/cards"
+            codes = pool.map(lambda i, url=url: client.post(f"{url}/{i}/move", data={"stage": "next"}), ids)
+            assert [r.status_code for r in codes] == [303] * 4
+            moved = stage(db, "next", project)
+            assert moved[:2] == ["first", "second"] and sorted(moved[2:]) == ["a", "b", "c", "d"]
+
+
+def test_evaluating_an_active_project_shows_the_result(client, db, board):
+    client.app.state.analyst = None
+    response = client.post(f"{board}/evaluate", data={"idea_md": "Arena de modelos"})
+    assert '<details class="study-form" open>' in client.get(response.headers["location"]).text
+    assert '<details class="study-form" open>' not in client.get(board).text
