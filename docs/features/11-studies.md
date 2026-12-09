@@ -4,6 +4,7 @@
 - **Status:** S1 delivered (PR #22) · S2 in review
 - **ADRs:** —
 - **Slices:** S1 tracks + Studies tab + item ownership · S2 error notebook + practice attempts (one PR each)
+- **Superseded in part:** [12](12-compartments.md) C1 removed the Estudo block; study items left Today, calendar and push
 
 ## Goal
 

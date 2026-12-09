@@ -586,7 +586,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
         description=(
             "Edit an item: pass only what changes. Times are ISO 8601 (local if no offset). notes='' clears "
             "the notes. reminders replaces the reminders not sent yet. track_id assigns the item to a study "
-            "track, where it never notifies; track_id=0 takes it out."
+            "track, where it never notifies; track_id=0 takes it out (pass reminders if it should notify)."
         ),
     )
     def update_item_tool(

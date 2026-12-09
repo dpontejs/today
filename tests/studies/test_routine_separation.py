@@ -70,7 +70,7 @@ def test_study_item_completed_and_reopened_from_track_page(client, db, track):
     assert f'hx-post="/items/{item.id}/done"' in client.get(page).text
 
     done = client.post(f"/items/{item.id}/done")
-    assert done.headers["HX-Trigger"] == "study-changed"  # refreshes the bars and lists
+    assert done.headers["HX-Trigger-After-Swap"] == "study-changed"  # refreshes the bars and lists
     assert get_item(db, item.id).status == "done"
     html = client.get(page).text
     assert "1/1" in html and f'hx-post="/items/{item.id}/reopen"' in html
@@ -81,4 +81,4 @@ def test_study_item_completed_and_reopened_from_track_page(client, db, track):
 
 def test_routine_item_does_not_trigger_study_refresh(client, db):
     item = add(db, "Pay rent", NOW + timedelta(hours=1))
-    assert "HX-Trigger" not in client.post(f"/items/{item.id}/done").headers
+    assert "HX-Trigger-After-Swap" not in client.post(f"/items/{item.id}/done").headers

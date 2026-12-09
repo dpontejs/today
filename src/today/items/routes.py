@@ -90,7 +90,8 @@ def _render_row(request: Request, item: Item) -> HTMLResponse:
         "_row.html",
         {"item": item, "kind": kind, "is_next": False},
         # The track page listens to this to refresh its progress bars and lists, which are outside the row.
-        headers={"HX-Trigger": "study-changed"} if item.track_id else None,
+        # After-Swap: htmx then fires it on body even if a previous refresh already replaced the button.
+        headers={"HX-Trigger-After-Swap": "study-changed"} if item.track_id else None,
     )
 
 
