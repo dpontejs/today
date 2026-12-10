@@ -702,8 +702,7 @@ textarea[aria-invalid="true"] { border-color: var(--late); }
   .project-tabs { margin-right: 0; }
   .board-filter { flex: 1 1 0; }
   .board-dates[open] + .board-about { margin-bottom: 0; }
-  .board-dates form { grid-template-columns: 170px 170px auto auto minmax(0, 1fr); align-items: end; justify-content: start; }
-  .board-dates .eyebrow { grid-column: auto; padding-bottom: 14px; }
+  .board-dates form { grid-template-columns: 170px 170px auto auto; justify-content: start; }
   .columns { margin: 0; padding: 0; overflow: visible; }
   .column { flex: 1 1 0; min-height: 0; }
   .cards { overflow-y: auto; scrollbar-width: thin; }

@@ -70,6 +70,10 @@ def _evaluate(request: Request, project_id: int) -> None:
         evaluate_idea(state.conn, state.analyst, state.settings.projects_model, project_id, state.clock())
     except AnalystError as exc:
         log.warning("project %s evaluation failed: %s", project_id, exc)
+    except ValueError:
+        if repo.get_project(state.conn, project_id) is not None:
+            raise
+        log.info("project %s was deleted during its evaluation", project_id)
 
 
 @router.get("/projects")
@@ -105,8 +109,9 @@ def _render_about(request: Request, project: repo.Project, status_code: int = 20
 
 
 @router.get("/projects/{project_id}/about", response_class=HTMLResponse)
-def about_project(request: Request, project_id: int) -> HTMLResponse:
-    return _render_about(request, _found(request, project_id))
+def about_project(request: Request, project_id: int) -> Response:
+    project = repo.get_project(request.app.state.conn, project_id)
+    return _render_about(request, project) if project else RedirectResponse("/projects", status_code=303)
 
 
 @router.post("/projects/{project_id}/evaluate")
@@ -154,15 +159,11 @@ class BoardFilter:
         given = {k: v for k, v in fields.items() if v}
         return f"?{urlencode(given)}" if given else ""
 
-    def matches(self, card: cards.Card, day: date) -> bool:
+    def has_day(self, day: date) -> bool:
         start, end = self.start, self.end or self.start  # only `from`: that one day
         if start and end and start > end:
             start, end = end, start
-        return (
-            (not self.tag or self.tag in card.tags)
-            and (start is None or day >= start)
-            and (end is None or day <= end)
-        )
+        return (start is None or day >= start) and (end is None or day <= end)
 
 
 def _day(value: str) -> date | None:
@@ -201,7 +202,11 @@ def _render_board(
     def since(card: cards.Card) -> datetime:
         return datetime.fromisoformat(card.stage_at).astimezone(tz)
 
-    board = [c for c in cards.list_cards(conn, project.id) if shown.matches(c, since(c).date())]
+    board = [
+        c
+        for c in cards.list_cards(conn, project.id)
+        if shown.tag in ("", *c.tags) and shown.has_day(since(c).date())
+    ]
     return _render(
         request,
         "project_board.html",
@@ -219,8 +224,12 @@ def _render_board(
 
 
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_board(request: Request, project_id: int, shown: Filter) -> HTMLResponse:
-    return _render_board(request, _found(request, project_id), shown)
+def project_board(request: Request, project_id: int, shown: Filter) -> Response:
+    """A deleted project (Back, reload, old link) goes to the others: the installed app has no address bar."""
+    project = repo.get_project(request.app.state.conn, project_id)
+    return (
+        _render_board(request, project, shown) if project else RedirectResponse("/projects", status_code=303)
+    )
 
 
 @router.post("/projects/{project_id}/cards")
@@ -240,6 +249,9 @@ def add_cards(
     except ValueError:
         draft = {"text": _clean(text), "tags": tags}
         return _render_board(request, project, shown, 422, add_error=stage, add_draft=draft)
+    today = request.app.state.clock().astimezone(request.app.state.settings.tz).date()
+    if not shown.has_day(today):  # the new cards would not show up, as if they had not been saved
+        shown = replace(shown, start=None, end=None)
     return _board(project_id, shown)
 
 

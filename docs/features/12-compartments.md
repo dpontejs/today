@@ -80,6 +80,8 @@ for one person).
   change (one more table and a harder screen). Existing cards start with their last change.
 - `?from=&to=`, days in the owner's time zone, both included, combined with `tag`. Only `from`: that one day. Only
   `to`: up to that day. Reversed: swapped. Not a date: ignored.
+- A card added while the filter leaves today out clears the dates, so that it shows up.
+- Migration 014: ids of projects and cards are never reused after a deletion.
 
 ## Acceptance criteria (as tests)
 

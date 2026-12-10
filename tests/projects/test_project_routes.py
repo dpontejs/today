@@ -126,7 +126,7 @@ def test_status_only_active_done_dropped(client: TestClient):
 
 
 def test_unknown_project_is_404(client: TestClient):
-    assert client.get("/projects/999").status_code == 404
+    assert client.get("/projects/999").headers["location"] == "/projects"  # a page, not an action
     assert client.post("/projects/999/evaluate", data={}).status_code == 404
     assert client.post("/projects/999/status", data={"status": "done"}).status_code == 404
 
