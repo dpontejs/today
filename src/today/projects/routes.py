@@ -160,10 +160,7 @@ class BoardFilter:
         return f"?{urlencode(given)}" if given else ""
 
     def has_day(self, day: date) -> bool:
-        start, end = self.start, self.end or self.start  # only `from`: that one day
-        if start and end and start > end:
-            start, end = end, start
-        return (start is None or day >= start) and (end is None or day <= end)
+        return cards.in_days(day, self.start, self.end)
 
 
 def _day(value: str) -> date | None:

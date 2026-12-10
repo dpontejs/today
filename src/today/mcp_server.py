@@ -9,7 +9,7 @@ stands alone, which fits one process (ADR 0001) and short tools.
 import hmac
 import sqlite3
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -480,7 +480,7 @@ class CardOut(BaseModel):
     stage: Literal["backlog", "doing", "done"]
     tags: list[str]
     stage_at: str = Field(
-        description="When it entered this stage (ISO 8601, UTC): for done, when it was finished"
+        description="When it entered this stage, ISO 8601 in America/Fortaleza (for done: finished)"
     )
 
 
@@ -525,16 +525,68 @@ def get_gap_stats(conn: sqlite3.Connection, now: datetime, days: int = 60) -> li
     return [g.model_dump() for g in gap_stats(conn, now, days=days)]
 
 
-def get_project(conn: sqlite3.Connection, project_id: int) -> dict:
+def _check_project(conn: sqlite3.Connection, project_id: int) -> None:
+    if projects_repo.get_project(conn, project_id) is None:
+        raise ValueError(f"project {project_id} not found")
+
+
+def _filter_day(value: str | None, field: str) -> date | None:
+    try:
+        return None if value is None else date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{field} must be a day, e.g. 2026-11-20") from None
+
+
+def _stage_at(value: str | None, now: datetime, tz: ZoneInfo) -> datetime | None:
+    """When a card entered its column. A day alone is noon of it (or now, if that is in the future)."""
+    if value is None:
+        return None
+    when = _parse(value, tz, "date")
+    if len(value) == len("2026-11-20"):
+        when = when.replace(hour=12)
+        if when.date() == now.astimezone(tz).date():
+            when = min(when, now)
+    if when > now:
+        raise ValueError("date cannot be in the future")
+    if when.year < 2000:  # a "zero date" placeholder, which does not even convert between time zones
+        raise ValueError("date is too old")
+    return when
+
+
+def get_project(
+    conn: sqlite3.Connection,
+    project_id: int,
+    tz: ZoneInfo,
+    stage: str | None = None,
+    tag: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+) -> dict:
     project = projects_repo.get_project(conn, project_id)
     if project is None:
         raise ValueError(f"project {project_id} not found")
-    board = [_card_out(c) for c in cards_repo.list_cards(conn, project_id)]
-    return {**_project_out(project), "tags": cards_repo.list_tags(conn, project_id), "cards": board}
+    if stage is not None:
+        cards_repo.check_stage(stage)
+    start, end = _filter_day(date_from, "date_from"), _filter_day(date_to, "date_to")
+    wanted = cards_repo.normalize_tags([tag or ""])
+    board = [
+        c
+        for c in cards_repo.list_cards(conn, project_id)
+        if stage in (None, c.stage)
+        and set(wanted) <= set(c.tags)
+        and cards_repo.in_days(datetime.fromisoformat(c.stage_at).astimezone(tz).date(), start, end)
+    ]
+    tags = cards_repo.list_tags(conn, project_id)
+    return {**_project_out(project), "tags": tags, "cards": [_card_out(c, tz) for c in board]}
 
 
 def create_project(
-    conn: sqlite3.Connection, now: datetime, name: str, idea_md: str = "", repo_url: str | None = None
+    conn: sqlite3.Connection,
+    now: datetime,
+    tz: ZoneInfo,
+    name: str,
+    idea_md: str = "",
+    repo_url: str | None = None,
 ) -> dict:
     name, idea_md = name.strip(), idea_md.strip()
     if not 0 < len(name) <= projects_repo.MAX_NAME or len(idea_md) > projects_repo.MAX_IDEA:
@@ -544,29 +596,62 @@ def create_project(
     project_id = projects_repo.create_project(conn, name, idea_md, now)
     if repo_url:
         projects_repo.update_project(conn, project_id, now, repo_url=repo_url)
-    return get_project(conn, project_id)
+    return get_project(conn, project_id, tz)
 
 
-def _card_out(card: cards_repo.Card) -> dict:
+def _card_out(card: cards_repo.Card, tz: ZoneInfo) -> dict:
     return {
-        **{f: getattr(card, f) for f in ("id", "project_id", "title", "description", "stage", "stage_at")},
+        **{f: getattr(card, f) for f in ("id", "project_id", "title", "description", "stage")},
         "tags": list(card.tags),
+        "stage_at": datetime.fromisoformat(card.stage_at).astimezone(tz).isoformat(),
     }
 
 
 def add_cards(
-    conn: sqlite3.Connection, project_id: int, new: list[CardIn], now: datetime, stage: str = "backlog"
+    conn: sqlite3.Connection,
+    project_id: int,
+    new: list[CardIn],
+    now: datetime,
+    tz: ZoneInfo,
+    stage: str = "backlog",
+    date: str | None = None,
 ) -> list[dict]:
-    get_project(conn, project_id)
+    _check_project(conn, project_id)
     drafts = [cards_repo.NewCard(c.title, c.description, c.tags) for c in new]
-    return [_card_out(c) for c in cards_repo.add_cards(conn, project_id, drafts, now, stage)]
+    added = cards_repo.add_cards(conn, project_id, drafts, now, stage, _stage_at(date, now, tz))
+    return [_card_out(c, tz) for c in added]
 
 
-def update_card(conn: sqlite3.Connection, card_id: int, now: datetime, changes: dict) -> dict:
+def update_card(conn: sqlite3.Connection, card_id: int, now: datetime, tz: ZoneInfo, changes: dict) -> dict:
     changes = {k: v for k, v in changes.items() if v is not None}
     if not changes:
-        raise ValueError("nothing to update: pass title, description, tags, stage or position")
-    return _card_out(cards_repo.update_card(conn, card_id, now, **changes))
+        raise ValueError("nothing to update: pass title, description, tags, stage, position, after or date")
+    stage_at = _stage_at(changes.pop("date", None), now, tz)
+    return _card_out(cards_repo.update_card(conn, card_id, now, stage_at=stage_at, **changes), tz)
+
+
+def update_cards(
+    conn: sqlite3.Connection,
+    ids: list[int],
+    now: datetime,
+    tz: ZoneInfo,
+    stage: str | None = None,
+    date: str | None = None,
+    add_tags: list[str] | None = None,
+    remove_tags: list[str] | None = None,
+) -> list[dict]:
+    if stage is None and date is None and not add_tags and not remove_tags:
+        raise ValueError("nothing to update: pass stage, date, add_tags or remove_tags")
+    updated = cards_repo.update_cards(
+        conn,
+        ids,
+        now,
+        stage=stage,
+        stage_at=_stage_at(date, now, tz),
+        add_tags=add_tags or [],
+        remove_tags=remove_tags or [],
+    )
+    return [_card_out(c, tz) for c in updated]
 
 
 def delete_card(conn: sqlite3.Connection, card_id: int) -> dict:
@@ -613,7 +698,7 @@ def delete_project(conn: sqlite3.Connection, project_id: int) -> dict:
 def update_project(
     conn: sqlite3.Connection, project_id: int, now: datetime, status: str | None, repo_url: str | None
 ) -> dict:
-    get_project(conn, project_id)
+    _check_project(conn, project_id)
     return _project_out(projects_repo.update_project(conn, project_id, now, status=status, repo_url=repo_url))
 
 
@@ -646,7 +731,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "(get_profile/set_profile): list_jobs(min_score=70) returns the strong ones, best first. "
             "Projects (personal and work), each with a board of cards: create_project, list_projects, "
             "get_project (with its cards), update_project, delete_project, add_cards, "
-            "update_card, delete_card. "
+            "update_card, update_cards, delete_card. "
             "repo_url tells which project a repository belongs to. A task being worked on is a card in "
             "doing, moved to done when finished; items are only for what has a date. "
             "Free notes: list_notes, create_note, update_note, delete_note. get_gap_stats tells which "
@@ -781,9 +866,23 @@ def build_mcp(app: FastAPI) -> MCPServer:
         projects = guarded(projects_repo.list_projects, state.conn, status)
         return [ProjectOut(**_project_out(p)) for p in projects]
 
-    @server.tool(name="get_project", description="One project: board cards, idea and idea evaluation.")
-    def get_project_tool(id: int) -> ProjectDetail:
-        return ProjectDetail(**guarded(get_project, state.conn, id))
+    @server.tool(
+        name="get_project",
+        description=(
+            "One project: board cards, tags in use, idea and its evaluation. Card filters, combined: "
+            "stage, tag, and the days (YYYY-MM-DD) they entered their current stage. Only date_from: that "
+            "day. Both: the interval. Only date_to: up to that day. What was finished on a day: stage='done' "
+            "and date_from."
+        ),
+    )
+    def get_project_tool(
+        id: int,
+        stage: str | None = None,
+        tag: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> ProjectDetail:
+        return ProjectDetail(**guarded(get_project, state.conn, id, tz(), stage, tag, date_from, date_to))
 
     @server.tool(
         name="create_project",
@@ -793,25 +892,32 @@ def build_mcp(app: FastAPI) -> MCPServer:
         ),
     )
     def create_project_tool(name: str, idea_md: str = "", repo_url: str | None = None) -> ProjectDetail:
-        return ProjectDetail(**guarded(create_project, state.conn, state.clock(), name, idea_md, repo_url))
+        return ProjectDetail(
+            **guarded(create_project, state.conn, state.clock(), tz(), name, idea_md, repo_url)
+        )
 
     @server.tool(
         name="add_cards",
         description=(
             f"Add cards (up to {cards_repo.MAX_LINES}) to the top of a column of a project's board. stage: "
-            "backlog (default), doing (work started) or done."
+            "backlog (default), doing (work started) or done. date (day or ISO 8601, local): when they "
+            "entered it, if not now, e.g. to record something finished last week."
         ),
     )
-    def add_cards_tool(project_id: int, cards: list[CardIn], stage: str = "backlog") -> list[CardOut]:
-        added = guarded(add_cards, state.conn, project_id, cards, state.clock(), stage)
+    def add_cards_tool(
+        project_id: int, cards: list[CardIn], stage: str = "backlog", date: str | None = None
+    ) -> list[CardOut]:
+        added = guarded(add_cards, state.conn, project_id, cards, state.clock(), tz(), stage, date)
         return [CardOut(**c) for c in added]
 
     @server.tool(
         name="update_card",
         description=(
-            "Edit a card: pass only what changes. stage: backlog, doing or done; a card that changes column "
-            "goes to the top unless position (1 = top) is given. tags replaces them all ([] clears); "
-            "description replaces the whole text."
+            "Edit a card: pass only what changes. stage: backlog, doing or done. A card that changes stage "
+            "goes to the top; to place it, pass after (id of the card that stays right above it, 0 = top) or "
+            "position (1 = top, counting the whole column, not a filtered list). tags replaces them all ([] "
+            "clears); description replaces the whole text. date (day or ISO 8601, local): when it entered "
+            "its stage, if not now."
         ),
     )
     def update_card_tool(
@@ -821,6 +927,8 @@ def build_mcp(app: FastAPI) -> MCPServer:
         tags: list[str] | None = None,
         stage: str | None = None,
         position: int | None = None,
+        after: int | None = None,
+        date: str | None = None,
     ) -> CardOut:
         changes = {
             "title": title,
@@ -828,8 +936,30 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "tags": tags,
             "stage": stage,
             "position": position,
+            "after": after,
+            "date": date,
         }
-        return CardOut(**guarded(update_card, state.conn, id, state.clock(), changes))
+        return CardOut(**guarded(update_card, state.conn, id, state.clock(), tz(), changes))
+
+    @server.tool(
+        name="update_cards",
+        description=(
+            f"The same change to several cards (up to {cards_repo.MAX_LINES} ids), all or none: stage, the "
+            "date they entered it (day or ISO 8601, local), tags to add or remove. Cards that change stage "
+            "go to the top of it, in the given order; those already there stay where they are."
+        ),
+    )
+    def update_cards_tool(
+        ids: list[int],
+        stage: str | None = None,
+        date: str | None = None,
+        add_tags: list[str] | None = None,
+        remove_tags: list[str] | None = None,
+    ) -> list[CardOut]:
+        updated = guarded(
+            update_cards, state.conn, ids, state.clock(), tz(), stage, date, add_tags, remove_tags
+        )
+        return [CardOut(**c) for c in updated]
 
     @server.tool(name="delete_card", description="Delete a card. Cannot be undone.")
     def delete_card_tool(id: int) -> Deleted:
