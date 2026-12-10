@@ -170,6 +170,7 @@ def test_mcp_lists_tools(client: TestClient):
         "delete_project",
         "add_cards",
         "update_card",
+        "update_cards",
         "delete_card",
         "list_notes",
         "create_note",
@@ -620,7 +621,7 @@ def test_mcp_creates_project_and_cards(client: TestClient):
     moved = call("update_card", {"id": second, "stage": "doing", "position": 2, "tags": ["jogo", "ui"]})
     assert (moved["stage"], moved["tags"]) == ("doing", ["jogo", "ui"])
     assert moved["description"] == "Escolher o time"  # what is not passed stays
-    assert datetime.fromisoformat(moved["stage_at"]) == client.app.state.clock()
+    assert datetime.fromisoformat(moved["stage_at"]) == client.app.state.clock()  # same instant, local time
     board = call("get_project", {"id": pid})
     assert board["tags"] == ["jogo", "ui"]
     assert [(c["stage"], c["title"]) for c in board["cards"]] == [
@@ -643,6 +644,79 @@ def test_mcp_creates_project_and_cards(client: TestClient):
     assert fails("update_card", {"id": second})
     assert fails("update_card", {"id": 999, "stage": "done"})
     assert fails("delete_card", {"id": 999})
+
+
+def test_mcp_card_dates(client: TestClient):
+    call, fails = _tools(client)  # now: Tue 10 Nov 2026, 09:00 in Fortaleza
+    pid = call("create_project", {"name": "Geral"})["id"]
+    new = {"project_id": pid, "cards": [{"title": "a"}], "stage": "done"}
+    (a,) = call("add_cards", {**new, "date": "2026-11-05"})["result"]
+    assert a["stage_at"] == "2026-11-05T12:00:00-03:00"
+    (b,) = call("add_cards", new)["result"]
+    assert b["stage_at"].startswith("2026-11-10T09:00:00") and b["stage_at"].endswith("-03:00")
+
+    def day(**changes) -> str:
+        return call("update_card", {"id": b["id"], **changes})["stage_at"][:16]
+
+    assert day(date="2026-11-06T22:30") == "2026-11-06T22:30"
+    assert day(title="kept") == "2026-11-06T22:30"
+    assert day(stage="doing") == "2026-11-10T09:00"
+    assert day(stage="done", date="2026-11-07") == "2026-11-07T12:00"
+    assert day(date="2026-11-10") == "2026-11-10T09:00"  # today, before noon: not in the future
+    for bad in ("2026-11-11", "yesterday", ""):
+        assert fails("update_card", {"id": b["id"], "date": bad}), bad
+        assert fails("add_cards", {**new, "date": bad}), bad
+    assert len(call("get_project", {"id": pid})["cards"]) == 2
+
+
+def test_mcp_get_project_filters_like_the_board(client: TestClient):
+    call, fails = _tools(client)
+    pid = call("create_project", {"name": "Geral"})["id"]
+    for title, date, stage, tags in (
+        ("a", "2026-11-05", "done", ["bug"]),
+        ("b", "2026-11-06T23:30", "done", []),
+        ("c", "2026-11-07", "doing", ["bug"]),
+    ):
+        new = [{"title": title, "tags": tags}]
+        call("add_cards", {"project_id": pid, "cards": new, "stage": stage, "date": date})
+
+    def shown(**filters) -> str:
+        return "".join(sorted(c["title"] for c in call("get_project", {"id": pid, **filters})["cards"]))
+
+    assert shown() == "abc"
+    assert shown(date_from="2026-11-06") == "b"  # one day, in the owner's time zone
+    assert shown(date_from="2026-11-05", date_to="2026-11-06") == "ab"
+    assert shown(date_from="2026-11-07", date_to="2026-11-06") == "bc"
+    assert shown(date_to="2026-11-05") == "a"
+    assert shown(tag="#Bug") == "ac" and shown(tag="bug", stage="doing") == "c" and shown(tag="nope") == ""
+    assert call("get_project", {"id": pid, "tag": "nope"})["tags"] == ["bug"]  # still every tag of the board
+    assert fails("get_project", {"id": pid, "date_from": "x"})
+    assert fails("get_project", {"id": pid, "stage": "x"})
+
+
+def test_mcp_update_many_cards(client: TestClient):
+    call, fails = _tools(client)
+    pid = call("create_project", {"name": "Geral"})["id"]
+    new = [{"title": t, "description": "text", "tags": ["old", "x"]} for t in "abcd"]
+    a, b, c, d = (card["id"] for card in call("add_cards", {"project_id": pid, "cards": new})["result"])
+
+    changes = {"stage": "done", "date": "2026-11-05", "add_tags": ["New"], "remove_tags": ["old"]}
+    updated = call("update_cards", {"ids": [c, a, c], **changes})["result"]
+    assert [(x["id"], x["tags"], x["description"]) for x in updated] == [
+        (c, ["new", "x"], "text"),
+        (a, ["new", "x"], "text"),
+    ]
+    board = call("get_project", {"id": pid})["cards"]
+    assert [(x["title"], x["stage"], x["stage_at"][:10]) for x in board] == [
+        ("b", "backlog", "2026-11-10"),
+        ("d", "backlog", "2026-11-10"),
+        ("c", "done", "2026-11-05"),
+        ("a", "done", "2026-11-05"),
+    ]
+    assert fails("update_cards", {"ids": [b, 999], "stage": "done"})
+    assert fails("update_cards", {"ids": [b, d], "add_tags": [f"t{i}" for i in range(10)]})
+    assert fails("update_cards", {"ids": [b]}) and fails("update_cards", {"ids": [], "stage": "done"})
+    assert call("get_project", {"id": pid})["cards"] == board  # all or nothing
 
 
 def test_mcp_notes_roundtrip(client: TestClient):

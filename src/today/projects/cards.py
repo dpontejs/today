@@ -7,7 +7,7 @@ import re
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from today.db import transaction
 from today.jobs.repo import to_db
@@ -67,7 +67,15 @@ def parse_lines(text: str) -> list[str]:
     return titles
 
 
-def _check_stage(stage: str) -> None:
+def in_days(day: date, start: date | None, end: date | None) -> bool:
+    """The date filter of the board, both days included. Only `start`: that one day. Only `end`: up to it."""
+    end = end or start
+    if start and end and start > end:
+        start, end = end, start
+    return (start is None or day >= start) and (end is None or day <= end)
+
+
+def check_stage(stage: str) -> None:
     if stage not in STAGES:
         raise ValueError(f"stage must be one of {', '.join(STAGES)}")
 
@@ -117,10 +125,16 @@ class NewCard:
 
 
 def add_cards(
-    conn: sqlite3.Connection, project_id: int, new: list[NewCard], now: datetime, stage: str = "backlog"
+    conn: sqlite3.Connection,
+    project_id: int,
+    new: list[NewCard],
+    now: datetime,
+    stage: str = "backlog",
+    stage_at: datetime | None = None,
 ) -> list[Card]:
-    """Add cards to the top of the column, in the given order: all of them or none."""
-    _check_stage(stage)
+    """Add cards to the top of the column, in the given order: all of them or none. `stage_at`: when they
+    entered it, if not now."""
+    check_stage(stage)
     if not 0 < len(new) <= MAX_LINES:
         raise ValueError(f"send 1 to {MAX_LINES} cards")
     clean = [(clean_title(c.title), clean_description(c.description), clean_tags(c.tags)) for c in new]
@@ -135,7 +149,7 @@ def add_cards(
             card_id = conn.execute(
                 "INSERT INTO project_cards (project_id, title, description, stage, position, created_at, "
                 "updated_at, stage_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (project_id, title, description, stage, position, stamp, stamp, stamp),
+                (project_id, title, description, stage, position, stamp, stamp, to_db(stage_at or now)),
             ).lastrowid
             _set_tags(conn, card_id, tags)
             ids.append(card_id)
@@ -153,21 +167,22 @@ def update_card(
     stage: str | None = None,
     position: int | None = None,
     after: int | None = None,
+    stage_at: datetime | None = None,
 ) -> Card:
     """Change only what is given; `tags` replaces them all. The place in the column is `position` (1 = top) or
-    right below the card `after` (0 = top); a card that changes column without either goes to the top."""
+    right below the card `after` (0 = top); a card that changes column without either goes to the top.
+    `stage_at` is when it entered the column, if not now."""
     if position is not None and position < 1:
         raise ValueError("position starts at 1")
     if stage is not None:
-        _check_stage(stage)
+        check_stage(stage)
     title = None if title is None else clean_title(title)
     description = None if description is None else clean_description(description)
     tags = None if tags is None else clean_tags(tags)
     with transaction(conn):
-        card = get_card(conn, card_id)
-        if card is None:
-            raise ValueError(f"card {card_id} not found")
+        card = _existing(conn, card_id)
         new_stage = stage or card.stage
+        entered = to_db(stage_at) if stage_at else card.stage_at if new_stage == card.stage else to_db(now)
         conn.execute(
             "UPDATE project_cards SET title = ?, description = ?, stage = ?, updated_at = ?, stage_at = ? "
             "WHERE id = ?",
@@ -176,25 +191,70 @@ def update_card(
                 card.description if description is None else description,
                 new_stage,
                 to_db(now),
-                card.stage_at if new_stage == card.stage else to_db(now),
+                entered,
                 card_id,
             ),
         )
         if tags is not None:
             _set_tags(conn, card_id, tags)
         if new_stage != card.stage or position is not None or after is not None:
-            column = [
-                c.id for c in list_cards(conn, card.project_id) if c.stage == new_stage and c.id != card_id
-            ]
-            below = column.index(after) + 1 if after in column else 0
-            column.insert(below if position is None else position - 1, card_id)
-            conn.executemany(
-                "UPDATE project_cards SET position = ? WHERE id = ?",
-                [(place, other) for place, other in enumerate(column, start=1)],
+            _place(conn, card, new_stage, position, after)
+        return _existing(conn, card_id)
+
+
+def _existing(conn: sqlite3.Connection, card_id: int) -> Card:
+    card = get_card(conn, card_id)
+    if card is None:
+        raise ValueError(f"card {card_id} not found")
+    return card
+
+
+def _place(
+    conn: sqlite3.Connection, card: Card, stage: str, position: int | None = None, after: int | None = None
+) -> None:
+    column = [c.id for c in list_cards(conn, card.project_id) if c.stage == stage and c.id != card.id]
+    below = column.index(after) + 1 if after in column else 0
+    column.insert(below if position is None else position - 1, card.id)
+    conn.executemany(
+        "UPDATE project_cards SET position = ? WHERE id = ?",
+        [(place, other) for place, other in enumerate(column, start=1)],
+    )
+
+
+def update_cards(
+    conn: sqlite3.Connection,
+    ids: list[int],
+    now: datetime,
+    *,
+    stage: str | None = None,
+    stage_at: datetime | None = None,
+    add_tags: Iterable[str] = (),
+    remove_tags: Iterable[str] = (),
+) -> list[Card]:
+    """The same change to several cards: all of them or none. Those that change column go to the top of it, in
+    the given order."""
+    ids = list(dict.fromkeys(ids))
+    if not 0 < len(ids) <= MAX_LINES:
+        raise ValueError(f"send 1 to {MAX_LINES} card ids")
+    if stage is not None:
+        check_stage(stage)
+    added, removed = clean_tags(add_tags), clean_tags(remove_tags)
+    with transaction(conn):
+        for card_id in reversed(ids):
+            card = _existing(conn, card_id)
+            new_stage = stage or card.stage
+            entered = (
+                to_db(stage_at) if stage_at else card.stage_at if new_stage == card.stage else to_db(now)
             )
-        updated = get_card(conn, card_id)
-    assert updated is not None
-    return updated
+            conn.execute(
+                "UPDATE project_cards SET stage = ?, updated_at = ?, stage_at = ? WHERE id = ?",
+                (new_stage, to_db(now), entered, card_id),
+            )
+            if added or removed:
+                _set_tags(conn, card_id, clean_tags([*(t for t in card.tags if t not in removed), *added]))
+            if new_stage != card.stage:
+                _place(conn, card, new_stage)
+        return [_existing(conn, card_id) for card_id in ids]
 
 
 def delete_card(conn: sqlite3.Connection, card_id: int) -> bool:

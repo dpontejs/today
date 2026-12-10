@@ -1,7 +1,7 @@
 # 12 · Compartments: routine, projects, studies and jobs stop mixing
 
 - **Date:** 2026-12-09
-- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 delivered (PR #30; replaces the screen, the stages and the card tools of C2) · C5 in review
+- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 delivered (PR #30; replaces the screen, the stages and the card tools of C2) · C5 delivered (PR #32)
 - **Depends on:** [10](10-projects.md), [11](11-studies.md) (replaces its "Estudo" block on Today)
 - **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation · C4 board with tabs and tags (one PR each, in this order)
 
@@ -81,6 +81,9 @@ for one person).
 - `?from=&to=`, days in the owner's time zone, both included, combined with `tag`. Only `from`: that one day. Only
   `to`: up to that day. Reversed: swapped. Not a date: ignored.
 - A card added while the filter leaves today out clears the dates, so that it shows up.
+- MCP has what the board has: `get_project(id, stage, tag, date_from, date_to)` filters like the screen,
+  `update_cards(ids, stage, date, add_tags, remove_tags)` changes many at once, and `date` in the card tools sets
+  `stage_at` (a day or a local time, never in the future) to record something after the fact.
 - Migration 014: ids of projects and cards are never reused after a deletion.
 
 ## Acceptance criteria (as tests)
