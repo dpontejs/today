@@ -548,6 +548,8 @@ def _stage_at(value: str | None, now: datetime, tz: ZoneInfo) -> datetime | None
             when = min(when, now)
     if when > now:
         raise ValueError("date cannot be in the future")
+    if when.year < 2000:  # a "zero date" placeholder, which does not even convert between time zones
+        raise ValueError("date is too old")
     return when
 
 
@@ -566,7 +568,7 @@ def get_project(
     if stage is not None:
         cards_repo.check_stage(stage)
     start, end = _filter_day(date_from, "date_from"), _filter_day(date_to, "date_to")
-    wanted = cards_repo.clean_tags([tag or ""])
+    wanted = cards_repo.normalize_tags([tag or ""])
     board = [
         c
         for c in cards_repo.list_cards(conn, project_id)
@@ -623,7 +625,7 @@ def add_cards(
 def update_card(conn: sqlite3.Connection, card_id: int, now: datetime, tz: ZoneInfo, changes: dict) -> dict:
     changes = {k: v for k, v in changes.items() if v is not None}
     if not changes:
-        raise ValueError("nothing to update: pass title, description, tags, stage, position or date")
+        raise ValueError("nothing to update: pass title, description, tags, stage, position, after or date")
     stage_at = _stage_at(changes.pop("date", None), now, tz)
     return _card_out(cards_repo.update_card(conn, card_id, now, stage_at=stage_at, **changes), tz)
 
@@ -911,10 +913,11 @@ def build_mcp(app: FastAPI) -> MCPServer:
     @server.tool(
         name="update_card",
         description=(
-            "Edit a card: pass only what changes. stage: backlog, doing or done; a card that changes column "
-            "goes to the top unless position (1 = top) is given. tags replaces them all ([] clears); "
-            "description replaces the whole text. date (day or ISO 8601, local): when it entered its stage, "
-            "if not now."
+            "Edit a card: pass only what changes. stage: backlog, doing or done. A card that changes stage "
+            "goes to the top; to place it, pass after (id of the card that stays right above it, 0 = top) or "
+            "position (1 = top, counting the whole column, not a filtered list). tags replaces them all ([] "
+            "clears); description replaces the whole text. date (day or ISO 8601, local): when it entered "
+            "its stage, if not now."
         ),
     )
     def update_card_tool(
@@ -924,6 +927,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
         tags: list[str] | None = None,
         stage: str | None = None,
         position: int | None = None,
+        after: int | None = None,
         date: str | None = None,
     ) -> CardOut:
         changes = {
@@ -932,6 +936,7 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "tags": tags,
             "stage": stage,
             "position": position,
+            "after": after,
             "date": date,
         }
         return CardOut(**guarded(update_card, state.conn, id, state.clock(), tz(), changes))
@@ -939,9 +944,9 @@ def build_mcp(app: FastAPI) -> MCPServer:
     @server.tool(
         name="update_cards",
         description=(
-            f"The same change to several cards (up to {cards_repo.MAX_LINES} ids), all or none: move them to "
-            "a stage (top of the column, in the given order), set the date they entered it (day or ISO 8601, "
-            "local), add or remove tags."
+            f"The same change to several cards (up to {cards_repo.MAX_LINES} ids), all or none: stage, the "
+            "date they entered it (day or ISO 8601, local), tags to add or remove. Cards that change stage "
+            "go to the top of it, in the given order; those already there stay where they are."
         ),
     )
     def update_cards_tool(

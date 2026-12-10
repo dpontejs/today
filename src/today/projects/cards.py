@@ -49,10 +49,15 @@ def clean_description(text: str) -> str:
     return text
 
 
-def clean_tags(tags: Iterable[str]) -> list[str]:
+def normalize_tags(tags: Iterable[str]) -> list[str]:
     """Lowercase, without '#', each once: 'Bug' and '#bug' are the same tag."""
     cleaned = [" ".join(t.lower().replace("#", " ").replace(",", " ").split()) for t in tags]
-    unique = list(dict.fromkeys(t for t in cleaned if t))
+    return list(dict.fromkeys(t for t in cleaned if t))
+
+
+def clean_tags(tags: Iterable[str]) -> list[str]:
+    """Normalized, within the limits of a card."""
+    unique = normalize_tags(tags)
     if len(unique) > MAX_TAGS or any(len(t) > MAX_TAG for t in unique):
         raise ValueError(f"a card can have up to {MAX_TAGS} tags of up to {MAX_TAG} characters")
     return unique
@@ -238,7 +243,7 @@ def update_cards(
         raise ValueError(f"send 1 to {MAX_LINES} card ids")
     if stage is not None:
         check_stage(stage)
-    added, removed = clean_tags(add_tags), clean_tags(remove_tags)
+    added, removed = clean_tags(add_tags), normalize_tags(remove_tags)
     with transaction(conn):
         for card_id in reversed(ids):
             card = _existing(conn, card_id)

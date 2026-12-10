@@ -663,7 +663,7 @@ def test_mcp_card_dates(client: TestClient):
     assert day(stage="doing") == "2026-11-10T09:00"
     assert day(stage="done", date="2026-11-07") == "2026-11-07T12:00"
     assert day(date="2026-11-10") == "2026-11-10T09:00"  # today, before noon: not in the future
-    for bad in ("2026-11-11", "yesterday", ""):
+    for bad in ("2026-11-11", "yesterday", "", "0001-01-01T00:00Z", "1999-12-31"):
         assert fails("update_card", {"id": b["id"], "date": bad}), bad
         assert fails("add_cards", {**new, "date": bad}), bad
     assert len(call("get_project", {"id": pid})["cards"]) == 2
@@ -694,6 +694,24 @@ def test_mcp_get_project_filters_like_the_board(client: TestClient):
     assert fails("get_project", {"id": pid, "stage": "x"})
 
 
+def test_mcp_places_a_card_below_another(client: TestClient):
+    """What dragging does. A position would be wrong after reading the board with a filter."""
+    call, _ = _tools(client)
+    pid = call("create_project", {"name": "Geral"})["id"]
+    new = [{"title": t, "tags": ["bug"] if t in "be" else []} for t in "abcde"]
+    a, b, *_, e = (c["id"] for c in call("add_cards", {"project_id": pid, "cards": new})["result"])
+
+    def order() -> str:
+        return "".join(c["title"] for c in call("get_project", {"id": pid})["cards"])
+
+    call("update_card", {"id": a, "after": e})
+    assert order() == "bcdea"
+    call("update_card", {"id": e, "after": 0})
+    assert order() == "ebcda"
+    call("update_card", {"id": a, "after": b, "position": None})
+    assert order() == "ebacd"
+
+
 def test_mcp_update_many_cards(client: TestClient):
     call, fails = _tools(client)
     pid = call("create_project", {"name": "Geral"})["id"]
@@ -712,6 +730,9 @@ def test_mcp_update_many_cards(client: TestClient):
         ("d", "backlog", "2026-11-10"),
         ("c", "done", "2026-11-05"),
         ("a", "done", "2026-11-05"),
+    ]
+    assert call("update_cards", {"ids": [b], "remove_tags": [f"t{i}" for i in range(11)]})["result"][0][
+        "tags"
     ]
     assert fails("update_cards", {"ids": [b, 999], "stage": "done"})
     assert fails("update_cards", {"ids": [b, d], "add_tags": [f"t{i}" for i in range(10)]})
