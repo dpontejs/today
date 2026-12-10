@@ -94,6 +94,11 @@ def update_project(
     return project
 
 
+def delete_project(conn: sqlite3.Connection, project_id: int) -> bool:
+    """Delete a project; its cards and their tags go with it (ON DELETE CASCADE)."""
+    return conn.execute("DELETE FROM projects WHERE id = ?", (project_id,)).rowcount > 0
+
+
 def add_voice_sample(conn: sqlite3.Connection, kind: str, body: str, now: datetime) -> VoiceSample:
     if kind not in VOICE_KINDS:
         raise ValueError(f"kind must be one of {', '.join(VOICE_KINDS)}")

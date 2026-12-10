@@ -167,6 +167,7 @@ def test_mcp_lists_tools(client: TestClient):
         "list_errors",
         "set_error_reviewed",
         "create_project",
+        "delete_project",
         "add_cards",
         "update_card",
         "delete_card",
@@ -628,6 +629,10 @@ def test_mcp_creates_project_and_cards(client: TestClient):
     ]
     assert call("update_card", {"id": second, "tags": [], "description": ""})["tags"] == []
     call("delete_card", {"id": first})
+    assert call("delete_project", {"id": pid}) == {"deleted": pid}
+    assert fails("get_project", {"id": pid}) and fails("delete_project", {"id": pid})
+    pid = call("create_project", {"name": "Outro"})["id"]
+    second = call("add_cards", {"project_id": pid, "cards": [{"title": "x"}]})["result"][0]["id"]
 
     assert fails("create_project", {"name": " "})
     assert fails("add_cards", {"project_id": 999, "cards": [{"title": "x"}]})

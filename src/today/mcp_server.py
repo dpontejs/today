@@ -601,6 +601,12 @@ def delete_note(conn: sqlite3.Connection, note_id: int) -> dict:
     return {"deleted": note_id}
 
 
+def delete_project(conn: sqlite3.Connection, project_id: int) -> dict:
+    if not projects_repo.delete_project(conn, project_id):
+        raise ValueError(f"project {project_id} not found")
+    return {"deleted": project_id}
+
+
 def update_project(
     conn: sqlite3.Connection, project_id: int, now: datetime, status: str | None, repo_url: str | None
 ) -> dict:
@@ -636,7 +642,8 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "After each collection every new role is scored 0-100 against the user's profile "
             "(get_profile/set_profile): list_jobs(min_score=70) returns the strong ones, best first. "
             "Projects (personal and work), each with a board of cards: create_project, list_projects, "
-            "get_project (with its cards), update_project, add_cards, update_card, delete_card. "
+            "get_project (with its cards), update_project, delete_project, add_cards, "
+            "update_card, delete_card. "
             "repo_url tells which project a repository belongs to. A task being worked on is a card in "
             "doing, moved to done when finished; items are only for what has a date. "
             "Free notes: list_notes, create_note, update_note, delete_note. get_gap_stats tells which "
@@ -849,6 +856,16 @@ def build_mcp(app: FastAPI) -> MCPServer:
     )
     def update_project_tool(id: int, status: str | None = None, repo_url: str | None = None) -> ProjectOut:
         return ProjectOut(**guarded(update_project, state.conn, id, state.clock(), status, repo_url))
+
+    @server.tool(
+        name="delete_project",
+        description=(
+            "Delete a project with all its cards. Cannot be undone: only when the user asks for it. To just "
+            "close a project, use update_project with status done or dropped."
+        ),
+    )
+    def delete_project_tool(id: int) -> Deleted:
+        return Deleted(**guarded(delete_project, state.conn, id))
 
     @server.tool(
         name="list_voice_samples",

@@ -39,5 +39,8 @@
     <button class="{{ 'btn-accent' if s == 'active' else 'btn-quiet' }}" name="status" value="{{ s }}"{% if p.status == s %} disabled{% endif %}>{{ t("project_set_" ~ s) }}</button>
     {% endfor %}
   </form>
+  <form method="post" action="/projects/{{ p.id }}/delete" hx-confirm="{{ t('project_delete_confirm', name=p.name, n=n_cards) }}">
+    <button class="link-button link-danger">{{ t("project_delete") }}</button>
+  </form>
 </article>
 {% endblock %}

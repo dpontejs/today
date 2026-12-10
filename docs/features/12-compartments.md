@@ -1,7 +1,7 @@
 # 12 · Compartments: routine, projects, studies and jobs stop mixing
 
 - **Date:** 2026-12-09
-- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 in review (replaces the screen, the stages and the card tools of C2)
+- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 delivered (PR #30; replaces the screen, the stages and the card tools of C2)
 - **Depends on:** [10](10-projects.md), [11](11-studies.md) (replaces its "Estudo" block on Today)
 - **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation · C4 board with tabs and tags (one PR each, in this order)
 
@@ -60,7 +60,8 @@ for one person).
 ## Contracts — C4 board with tabs and tags
 
 - `/projects` opens the first open project. Every page of the area has one tab per open project and `+` at the end
-  (`/projects/new`, which also lists the closed ones). Idea evaluation and status live in `/projects/{id}/about`.
+  (`/projects/new`, which also lists the closed ones). Idea evaluation, status and deletion (with its
+  cards, after a confirmation; also MCP `delete_project`) live in `/projects/{id}/about`.
 - Columns `backlog` · `doing` · `done`. Cards have `title`, `description` and free tags (`card_tags`: lowercase,
   without `#`, up to 10 per card), chosen over a managed list of labels because one person and Claude create them
   while working. `?tag=` filters the board and every action keeps the filter.

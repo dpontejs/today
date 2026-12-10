@@ -97,9 +97,14 @@ def create_project(
     return RedirectResponse(f"/projects/{project_id}/about", status_code=303)
 
 
+def _render_about(request: Request, project: repo.Project, status_code: int = 200, **context) -> HTMLResponse:
+    n_cards = len(cards.list_cards(request.app.state.conn, project.id))
+    return _render(request, "project_about.html", status_code, selected=project, n_cards=n_cards, **context)
+
+
 @router.get("/projects/{project_id}/about", response_class=HTMLResponse)
 def about_project(request: Request, project_id: int) -> HTMLResponse:
-    return _render(request, "project_about.html", selected=_found(request, project_id))
+    return _render_about(request, _found(request, project_id))
 
 
 @router.post("/projects/{project_id}/evaluate")
@@ -107,10 +112,7 @@ def reevaluate(request: Request, project_id: int, idea_md: Annotated[str, Form()
     project = _found(request, project_id)
     idea_md = _clean(idea_md)
     if len(idea_md) > repo.MAX_IDEA or not (idea_md or project.idea_md):
-        draft = {"idea_md": idea_md}
-        return _render(
-            request, "project_about.html", 422, selected=project, error="project_idea_invalid", draft=draft
-        )
+        return _render_about(request, project, 422, error="project_idea_invalid", draft={"idea_md": idea_md})
     if idea_md:
         repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), idea_md=idea_md)
     _evaluate(request, project_id)
@@ -124,6 +126,12 @@ def set_status(request: Request, project_id: int, status: Annotated[str, Form()]
         raise HTTPException(status_code=422, detail=f"status must be one of {', '.join(USER_STATUSES)}")
     repo.update_project(request.app.state.conn, project_id, request.app.state.clock(), status=status)
     return RedirectResponse(f"/projects/{project_id}/about", status_code=303)
+
+
+@router.post("/projects/{project_id}/delete")
+def delete_project(request: Request, project_id: int) -> Response:
+    repo.delete_project(request.app.state.conn, _found(request, project_id).id)
+    return RedirectResponse("/projects", status_code=303)
 
 
 # --- board -----------------------------------------------------------------------------------------
