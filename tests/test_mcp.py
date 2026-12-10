@@ -620,6 +620,7 @@ def test_mcp_creates_project_and_cards(client: TestClient):
     moved = call("update_card", {"id": second, "stage": "doing", "position": 2, "tags": ["jogo", "ui"]})
     assert (moved["stage"], moved["tags"]) == ("doing", ["jogo", "ui"])
     assert moved["description"] == "Escolher o time"  # what is not passed stays
+    assert datetime.fromisoformat(moved["stage_at"]) == client.app.state.clock()
     board = call("get_project", {"id": pid})
     assert board["tags"] == ["jogo", "ui"]
     assert [(c["stage"], c["title"]) for c in board["cards"]] == [

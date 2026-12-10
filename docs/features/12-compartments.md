@@ -1,7 +1,7 @@
 # 12 · Compartments: routine, projects, studies and jobs stop mixing
 
 - **Date:** 2026-12-09
-- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 delivered (PR #30; replaces the screen, the stages and the card tools of C2)
+- **Status:** C1 delivered (PR #26) · C2 delivered (PR #27) · C3 delivered (PR #28) · C4 delivered (PR #30; replaces the screen, the stages and the card tools of C2) · C5 in review
 - **Depends on:** [10](10-projects.md), [11](11-studies.md) (replaces its "Estudo" block on Today)
 - **Slices:** C1 studies leave the routine · C2 project boards · C3 navigation · C4 board with tabs and tags (one PR each, in this order)
 
@@ -72,6 +72,14 @@ for one person).
 - Migration 012: cards 1 to 84 (copied from notes) become `done`; "Medidor:" and "Prancheta:" become tags.
 - MCP: `add_cards(project_id, cards=[{title, description, tags}], stage)`, `update_card(id, title, description, tags,
   stage, position)`; `get_project` gains `tags`. `repo_url` tells Claude which board belongs to a repository.
+
+## Contracts — C5 filter by date
+
+- `project_cards.stage_at`: when the card entered its current column (created, started or finished). Shown on the
+  card, returned by MCP. Chosen over `created_at` (does not say what was done on a day) and over a log of every
+  change (one more table and a harder screen). Existing cards start with their last change.
+- `?from=&to=`, days in the owner's time zone, both included, combined with `tag`. Only `from`: that one day. Only
+  `to`: up to that day. Reversed: swapped. Not a date: ignored.
 
 ## Acceptance criteria (as tests)
 

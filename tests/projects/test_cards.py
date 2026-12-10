@@ -1,7 +1,7 @@
 import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import PASSPHRASE
@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from today import db as database
 from today.app import create_app
 from today.config import Settings
+from today.jobs.repo import to_db
 from today.projects import cards
 from today.projects import repo as pr
 
@@ -237,6 +238,50 @@ def test_filter_by_tag_survives_every_action(client, db, board):
         r = client.post(f"{board}/cards/{other}{action}?tag=rate+limit", data=data)
         assert r.headers["location"] == filtered
     assert "com api" in client.get(f"{board}?tag=gone").text  # unknown tag: the whole board
+
+
+def test_stage_date_changes_only_with_the_column(db, board):
+    (a,) = seed(db, "a")
+    later = NOW + timedelta(days=2)
+    cards.update_card(db, a, later, title="b", position=1, stage="backlog")
+    assert cards.get_card(db, a).stage_at == to_db(NOW)
+    cards.update_card(db, a, later, stage="doing")
+    assert cards.get_card(db, a).stage_at == to_db(later)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("from=2026-12-09", ["night of 9", "day 9"]),  # one day, in the owner's time zone
+        ("from=2026-12-08&to=2026-12-09", ["night of 9", "day 9", "day 8"]),
+        ("from=2026-12-09&to=2026-12-08", ["night of 9", "day 9", "day 8"]),  # swapped
+        ("to=2026-12-08", ["day 8"]),
+        ("from=2026-12-09&to=2026-12-10&tag=bug", ["day 10"]),
+        ("from=x&to=", ["day 10", "night of 9", "day 9", "day 8"]),  # not a date: no filter
+    ],
+)
+def test_filter_by_day_or_interval_and_tag(client, db, board, query, expected):
+    when = {"day 8": NOW - timedelta(days=1), "day 9": NOW, "day 10": NOW + timedelta(days=1)}
+    when["night of 9"] = datetime(2026, 12, 10, 1, 0, tzinfo=UTC)  # 22:00 of the 9th in Fortaleza
+    for name in ("day 8", "day 9", "night of 9", "day 10"):
+        tags = ["bug"] if name in ("day 8", "day 10") else []
+        cards.add_cards(db, 1, [cards.NewCard(name, tags=tags)], when[name], "done")
+    html = client.get(f"{board}?{query}").text
+    assert re.findall(r'draggable="false"[^>]*>([^<]+)</a>', html) == expected
+
+
+def test_date_filter_survives_every_action(client, db, board):
+    a, _ = seed(db, "a", "b", tags=["bug"])
+    query = "tag=bug&from=2026-12-01&to=2026-12-09"
+    html = client.get(f"{board}?{query}").text
+    escaped = query.replace("&", "&amp;")
+    assert f'action="{board}/cards?{escaped}"' in html
+    assert f'data-move="{board}/cards/{a}/move?{escaped}"' in html
+    assert f'href="{board}?from=2026-12-01&amp;to=2026-12-09"' in html  # all tags, same dates
+    assert f'href="{board}?tag=bug"' in html  # clear the dates, same tag
+    for path, data in (("", {"text": "c"}), (f"/{a}/move", {"stage": "done"}), (f"/{a}/delete", {})):
+        r = client.post(f"{board}/cards{path}?{query}", data=data)
+        assert r.headers["location"] == f"{board}?{query}"
 
 
 def test_tags_of_other_projects_do_not_show(client, db, board):

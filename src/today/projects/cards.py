@@ -31,6 +31,7 @@ class Card:
     position: int  # only the order matters: there may be gaps and negative values
     created_at: str
     updated_at: str
+    stage_at: str  # when it entered the current column
     tags: tuple[str, ...] = ()
 
 
@@ -133,8 +134,8 @@ def add_cards(
         for position, (title, description, tags) in enumerate(clean, start=first - len(clean)):
             card_id = conn.execute(
                 "INSERT INTO project_cards (project_id, title, description, stage, position, created_at, "
-                "updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (project_id, title, description, stage, position, stamp, stamp),
+                "updated_at, stage_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (project_id, title, description, stage, position, stamp, stamp, stamp),
             ).lastrowid
             _set_tags(conn, card_id, tags)
             ids.append(card_id)
@@ -168,12 +169,14 @@ def update_card(
             raise ValueError(f"card {card_id} not found")
         new_stage = stage or card.stage
         conn.execute(
-            "UPDATE project_cards SET title = ?, description = ?, stage = ?, updated_at = ? WHERE id = ?",
+            "UPDATE project_cards SET title = ?, description = ?, stage = ?, updated_at = ?, stage_at = ? "
+            "WHERE id = ?",
             (
                 card.title if title is None else title,
                 card.description if description is None else description,
                 new_stage,
                 to_db(now),
+                card.stage_at if new_stage == card.stage else to_db(now),
                 card_id,
             ),
         )
