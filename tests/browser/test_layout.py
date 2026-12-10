@@ -245,7 +245,7 @@ def board(server, page: Page):
     cards.add_cards(conn, project, new, NOW)
     _open(page, f"{base}/projects/{project}", DESKTOPS[0])
     yield lambda stage: "".join(c.title for c in cards.list_cards(conn, project) if c.stage == stage)
-    projects_repo.update_project(conn, project, NOW, status="dropped")
+    projects_repo.delete_project(conn, project)
 
 
 def _card(page: Page, title: str):
@@ -487,3 +487,17 @@ def test_phone_language_switch_is_tappable_and_stays_in_the_column(server, page:
         assert box["width"] >= 44 and box["height"] >= 44, path
         edges.add(round(box["x"] + box["width"]))
     assert len(edges) == 1, f"the switch moves between pages: {edges}"
+
+
+def test_delete_project_asks_first(server, page: Page, board):
+    board_url = page.url
+    _open(page, f"{board_url}/about", PHONE)
+    page.once("dialog", lambda d: d.dismiss())
+    page.click("form[action$='/delete'] button")
+    page.wait_for_timeout(200)
+    assert page.request.get(board_url).status == 200
+
+    page.once("dialog", lambda d: d.accept())
+    page.click("form[action$='/delete'] button")
+    page.locator("#board").wait_for()
+    assert page.request.get(board_url).status == 404

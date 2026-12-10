@@ -85,6 +85,26 @@ def test_project_with_only_a_name_is_active_and_not_evaluated(client, db, board)
     assert "Avaliação pendente" not in client.get(f"{board}/about").text  # nothing was asked to the analyst
 
 
+def test_delete_project_takes_its_cards_and_only_them(client, db, board):
+    client.post("/projects", data={"name": "Geral"})
+    seed(db, "a", "b", tags=["bug"])
+    (kept,) = seed(db, "c", project=2, tags=["bug"])
+    assert "Apagar &#34;Pathotech&#34; e os 2 cards dele?" in client.get(f"{board}/about").text
+
+    response = client.post(f"{board}/delete")
+
+    assert response.status_code == 303 and response.headers["location"] == "/projects"
+    assert client.get(board).status_code == 404 and client.post(f"{board}/delete").status_code == 404
+    assert [p.name for p in pr.list_projects(db)] == ["Geral"]
+    assert [r["card_id"] for r in db.execute("SELECT card_id FROM card_tags")] == [kept]
+
+
+def test_delete_project_requires_session(client, db, board):
+    anonymous = TestClient(client.app, base_url="https://testserver", follow_redirects=False)
+    assert anonymous.post(f"{board}/delete").headers["location"].startswith("/login")
+    assert pr.get_project(db, 1) is not None
+
+
 def test_evaluating_without_an_idea_is_422(client, board):
     assert client.post(f"{board}/evaluate", data={"idea_md": " "}).status_code == 422
 
