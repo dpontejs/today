@@ -1,7 +1,7 @@
 import re
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from conftest import PASSPHRASE
@@ -10,8 +10,10 @@ from fastapi.testclient import TestClient
 from today import db as database
 from today.app import create_app
 from today.config import Settings
+from today.jobs.repo import to_db
 from today.projects import cards
 from today.projects import repo as pr
+from today.projects.evaluate import IdeaEvaluation
 
 NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 PT = {"Accept-Language": "pt-BR"}
@@ -94,9 +96,51 @@ def test_delete_project_takes_its_cards_and_only_them(client, db, board):
     response = client.post(f"{board}/delete")
 
     assert response.status_code == 303 and response.headers["location"] == "/projects"
-    assert client.get(board).status_code == 404 and client.post(f"{board}/delete").status_code == 404
+    assert client.post(f"{board}/delete").status_code == 404
     assert [p.name for p in pr.list_projects(db)] == ["Geral"]
     assert [r["card_id"] for r in db.execute("SELECT card_id FROM card_tags")] == [kept]
+
+
+def test_ids_of_deleted_projects_and_cards_are_never_reused(client, db, board):
+    """A page left open on the phone must not act on whatever was created after the deletion."""
+    (card,) = seed(db, "a")
+    client.post(f"{board}/delete")
+    new = client.post("/projects", data={"name": "New"}).headers["location"]
+    assert new != board
+    assert seed(db, "b", project=int(new.rpartition("/")[2])) != [card]
+    assert client.post(f"{board}/delete").status_code == 404
+
+
+def test_page_of_a_deleted_project_goes_to_the_others(client, board):
+    """Back or reload after deleting: the installed app has no address bar to leave an error page."""
+    client.post(f"{board}/delete")
+    for page in (board, f"{board}/about"):
+        assert client.get(page).headers["location"] == "/projects"
+
+
+def test_project_deleted_during_its_evaluation(client, db, board):
+    class Deletes:
+        def complete(self, **_):
+            pr.delete_project(db, 1)
+            return IdeaEvaluation(
+                verdict="v",
+                score=1,
+                covers=[],
+                already_shown=[],
+                missing=[],
+                scope_suggestions=[],
+                effort_note="",
+            )
+
+    client.app.state.analyst = Deletes()
+    assert client.post(f"{board}/evaluate", data={"idea_md": "x"}).status_code == 303
+    assert pr.list_projects(db) == []
+
+
+def test_card_added_under_a_filter_of_past_days_is_shown(client, db, board):
+    client.post("/projects/1/cards", data={"text": "old", "tags": "bug"})
+    r = client.post(f"{board}/cards?tag=bug&from=2026-12-01", data={"text": "new", "tags": "bug"})
+    assert r.headers["location"] == f"{board}?tag=bug"
 
 
 def test_delete_project_requires_session(client, db, board):
@@ -239,6 +283,50 @@ def test_filter_by_tag_survives_every_action(client, db, board):
     assert "com api" in client.get(f"{board}?tag=gone").text  # unknown tag: the whole board
 
 
+def test_stage_date_changes_only_with_the_column(db, board):
+    (a,) = seed(db, "a")
+    later = NOW + timedelta(days=2)
+    cards.update_card(db, a, later, title="b", position=1, stage="backlog")
+    assert cards.get_card(db, a).stage_at == to_db(NOW)
+    cards.update_card(db, a, later, stage="doing")
+    assert cards.get_card(db, a).stage_at == to_db(later)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("from=2026-12-09", ["night of 9", "day 9"]),  # one day, in the owner's time zone
+        ("from=2026-12-08&to=2026-12-09", ["night of 9", "day 9", "day 8"]),
+        ("from=2026-12-09&to=2026-12-08", ["night of 9", "day 9", "day 8"]),  # swapped
+        ("to=2026-12-08", ["day 8"]),
+        ("from=2026-12-09&to=2026-12-10&tag=bug", ["day 10"]),
+        ("from=x&to=", ["day 10", "night of 9", "day 9", "day 8"]),  # not a date: no filter
+    ],
+)
+def test_filter_by_day_or_interval_and_tag(client, db, board, query, expected):
+    when = {"day 8": NOW - timedelta(days=1), "day 9": NOW, "day 10": NOW + timedelta(days=1)}
+    when["night of 9"] = datetime(2026, 12, 10, 1, 0, tzinfo=UTC)  # 22:00 of the 9th in Fortaleza
+    for name in ("day 8", "day 9", "night of 9", "day 10"):
+        tags = ["bug"] if name in ("day 8", "day 10") else []
+        cards.add_cards(db, 1, [cards.NewCard(name, tags=tags)], when[name], "done")
+    html = client.get(f"{board}?{query}").text
+    assert re.findall(r'draggable="false"[^>]*>([^<]+)</a>', html) == expected
+
+
+def test_date_filter_survives_every_action(client, db, board):
+    a, _ = seed(db, "a", "b", tags=["bug"])
+    query = "tag=bug&from=2026-12-01&to=2026-12-09"
+    html = client.get(f"{board}?{query}").text
+    escaped = query.replace("&", "&amp;")
+    assert f'action="{board}/cards?{escaped}"' in html
+    assert f'data-move="{board}/cards/{a}/move?{escaped}"' in html
+    assert f'href="{board}?from=2026-12-01&amp;to=2026-12-09"' in html  # all tags, same dates
+    assert f'href="{board}?tag=bug"' in html  # clear the dates, same tag
+    for path, data in (("", {"text": "c"}), (f"/{a}/move", {"stage": "done"}), (f"/{a}/delete", {})):
+        r = client.post(f"{board}/cards{path}?{query}", data=data)
+        assert r.headers["location"] == f"{board}?{query}"
+
+
 def test_tags_of_other_projects_do_not_show(client, db, board):
     client.post("/projects", data={"name": "Geral"})
     seed(db, "a", project=2, tags=["prancheta"])
@@ -290,6 +378,37 @@ def test_parallel_moves_keep_text_and_order(client, db, board):
             assert [r.status_code for r in codes] == [303] * 4
             moved = titles(db, "doing", project)
             assert moved[4:] == ["first", "second"] and sorted(moved[:4]) == ["a", "b", "c", "d"]
+
+
+def test_rebuilding_the_tables_keeps_projects_cards_and_tags(tmp_path, monkeypatch):
+    """`projects` is dropped with foreign keys on, which deletes the rows that reference it."""
+    old = tmp_path / "migrations"
+    old.mkdir()
+    for file in database.MIGRATIONS_DIR.glob("*.sql"):
+        if file.name < "014":
+            (old / file.name).write_text(file.read_text())
+    conn = database.connect(tmp_path / "t.db")
+    with monkeypatch.context() as m:
+        m.setattr(database, "MIGRATIONS_DIR", old)
+        database.migrate(conn)
+    for name in ("Pathotech", "Geral"):
+        pr.create_project(conn, name, "idea; with semicolon", NOW)
+    pr.update_project(conn, 2, NOW, status="done", repo_url="https://x", evaluation={"score": 1})
+    seed(conn, "a", "b", project=1, tags=["bug", "api"])
+    seed(conn, "c", project=2, stage="done", tags=["bug"])
+
+    def everything():
+        return pr.list_projects(conn), cards.list_cards(conn, 1), cards.list_cards(conn, 2)
+
+    before = everything()
+    assert database.migrate(conn) == ["014_ids_never_reused.sql"]
+    assert everything() == before
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    pr.delete_project(conn, 2)  # the cascade still works, and only there
+    assert cards.list_cards(conn, 2) == [] and cards.list_cards(conn, 1) == before[1]
+    assert conn.execute("SELECT COUNT(*) FROM card_tags").fetchone()[0] == 4
+    assert pr.create_project(conn, "New", "", NOW) == 3
+    conn.close()
 
 
 def test_migration_turns_copied_notes_into_done_cards_with_tags(tmp_path, monkeypatch):

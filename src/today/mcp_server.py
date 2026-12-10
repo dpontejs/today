@@ -479,6 +479,9 @@ class CardOut(BaseModel):
     description: str
     stage: Literal["backlog", "doing", "done"]
     tags: list[str]
+    stage_at: str = Field(
+        description="When it entered this stage (ISO 8601, UTC): for done, when it was finished"
+    )
 
 
 class ProjectDetail(ProjectOut):
@@ -546,7 +549,7 @@ def create_project(
 
 def _card_out(card: cards_repo.Card) -> dict:
     return {
-        **{f: getattr(card, f) for f in ("id", "project_id", "title", "description", "stage")},
+        **{f: getattr(card, f) for f in ("id", "project_id", "title", "description", "stage", "stage_at")},
         "tags": list(card.tags),
     }
 

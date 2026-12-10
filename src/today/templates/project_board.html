@@ -6,9 +6,22 @@
 {# Two swaps: what happens on the board leaves the open card alone; what happens in the card refreshes both.
    board.js drags cards and puts back drafts, scroll and focus after a swap. #}
 <div id="board" hx-target="#board" hx-select="#board" hx-swap="outerHTML show:none" hx-push-url="false" hx-disabled-elt="#board button, #board textarea, #board input">
-  <div class="board-filter" id="board-filter" data-scroll hx-target="body" hx-select="unset" hx-swap="innerHTML" hx-push-url="true" hx-disabled-elt="unset">
-    {% if tags %}<a class="tag-chip" href="{{ base }}"{% if not tag %} aria-current="true"{% endif %}>{{ t("tags_all") }}</a>{% endif %}
-    {% for name in tags %}<a class="tag-chip tag-{{ tag_color(name) }}" href="{{ base }}?{{ {'tag': name} | urlencode }}"{% if tag == name %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+  <div class="board-tools" hx-target="body" hx-select="unset" hx-swap="innerHTML" hx-push-url="true" hx-disabled-elt="unset">
+    <div class="board-filter" id="board-filter" data-scroll>
+      {% if tags %}<a class="tag-chip" href="{{ base }}{{ query_with(tag='') }}"{% if not shown.tag %} aria-current="true"{% endif %}>{{ t("tags_all") }}</a>{% endif %}
+      {% for name in tags %}<a class="tag-chip tag-{{ tag_color(name) }}" href="{{ base }}{{ query_with(tag=name) }}"{% if shown.tag == name %} aria-current="true"{% endif %}>{{ name }}</a>{% endfor %}
+    </div>
+    <details class="board-dates"{% if shown.start or shown.end %} open{% endif %}>
+      <summary class="link-button">{{ t("dates_filter") }}</summary>
+      <form method="get" action="{{ base }}">
+        {% if shown.tag %}<input type="hidden" name="tag" value="{{ shown.tag }}">{% endif %}
+        <label>{{ t("dates_from") }} <input id="date-from" name="from" type="date" value="{{ shown.start or '' }}"></label>
+        <label>{{ t("dates_to") }} <input id="date-to" name="to" type="date" value="{{ shown.end or '' }}"></label>
+        <button class="btn-quiet">{{ t("dates_apply") }}</button>
+        {% if shown.start or shown.end %}<a class="link-button" href="{{ base }}{{ query_with(start=none, end=none) }}">{{ t("dates_clear") }}</a>{% endif %}
+        <p class="eyebrow">{{ t("dates_hint") }}</p>
+      </form>
+    </details>
     <a class="link-button board-about" href="{{ base }}/about">{{ t("project_about") }}</a>
   </div>
   <div class="columns" id="columns" data-scroll>
@@ -21,7 +34,7 @@
         <form method="post" action="{{ base }}/cards{{ query }}" novalidate>
           <input type="hidden" name="stage" value="{{ stage }}">
           <textarea id="add-{{ stage }}" name="text" rows="3" aria-label="{{ t('cards_new') }}" placeholder="{{ t('cards_placeholder') }}"{% if failed %} data-draft aria-invalid="true" aria-describedby="add-err"{% endif %}>{{ add_draft.text if failed }}</textarea>
-          <input id="add-{{ stage }}-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" aria-label="{{ t('card_tags') }}" placeholder="{{ t('card_tags') }}" value="{{ add_draft.tags if failed else tag }}"{% if failed %} data-draft{% endif %}>
+          <input id="add-{{ stage }}-tags" name="tags" type="text" autocomplete="off" autocapitalize="none" aria-label="{{ t('card_tags') }}" placeholder="{{ t('card_tags') }}" value="{{ add_draft.tags if failed else shown.tag }}"{% if failed %} data-draft{% endif %}>
           {{ picks("add-" ~ stage ~ "-tags") }}
           {% if failed %}<p class="error" id="add-err" role="alert">{{ t("cards_invalid") }}</p>{% endif %}
           <button class="btn-accent">{{ t("cards_add") }}</button>
@@ -31,7 +44,7 @@
         {% for c in column %}
         <li class="card" id="card-{{ c.id }}" data-card="{{ c.id }}" data-move="{{ base }}/cards/{{ c.id }}/move{{ query }}" draggable="true">
           <a id="card-{{ c.id }}-open" href="{{ base }}/cards/{{ c.id }}{{ query }}" draggable="false" hx-target="#drawer" hx-select="#drawer">{{ c.title }}</a>
-          <p class="card-foot">{% for name in c.tags %}{{ chip(name) }}{% endfor %}<span class="card-number">{% if c.description %}<span title="{{ t('card_description') }}">≡</span> {% endif %}#{{ c.id }}</span></p>
+          <p class="card-foot">{% for name in c.tags %}{{ chip(name) }}{% endfor %}{% set day = since(c) %}<span class="card-number"><time datetime="{{ day.date() }}" title="{{ t('card_since_' ~ stage) }}">{{ "%02d" % day.day }} {{ month_short(day) }}</time> · {% if c.description %}<span title="{{ t('card_description') }}">≡</span> {% endif %}#{{ c.id }}</span></p>
         </li>
         {% endfor %}
       </ol>

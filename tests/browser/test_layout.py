@@ -500,4 +500,33 @@ def test_delete_project_asks_first(server, page: Page, board):
     page.once("dialog", lambda d: d.accept())
     page.click("form[action$='/delete'] button")
     page.locator("#board").wait_for()
-    assert page.request.get(board_url).status == 404
+    assert page.request.get(board_url, max_redirects=0).status == 303
+
+
+@pytest.mark.parametrize("size", [PHONE, DESKTOPS[0]], ids=lambda s: f"{s[0]}x{s[1]}")
+def test_filter_by_date_with_a_tag(page: Page, board, size):
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    page.click(".board-filter >> text=api")
+    _shown(page, "backlog", "ac")
+    page.click(".board-dates summary")
+    page.fill("#date-from", "2026-11-29")
+    page.click(".board-dates button")
+    _shown(page, "backlog", "")
+    page.fill("#date-to", "2026-11-30")  # the form stays open while there is a filter
+    page.click(".board-dates button")
+    _shown(page, "backlog", "ac")
+    assert page.evaluate("() => document.documentElement.scrollWidth - innerWidth") <= 0
+    page.click(".board-dates a")
+    _shown(page, "backlog", "ac")
+    assert page.url.endswith("?tag=api")
+
+
+def test_dates_not_applied_yet_survive_a_drag(page: Page, board):
+    page.click(".board-dates summary")
+    page.fill("#date-from", "2026-11-29")
+    _card(page, "b").drag_to(_card(page, "x"), target_position={"x": 20, "y": 4})
+    page.wait_for_function("() => document.querySelector('#stage-doing span').textContent === '3'")
+    page.wait_for_timeout(200)
+    assert page.input_value("#date-from") == "2026-11-29" and page.locator("#date-from").is_visible()
+    page.click(".board-dates button")  # and filtering does not ask about discarding the dates
+    page.wait_for_url("**from=2026-11-29**")

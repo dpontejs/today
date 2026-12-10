@@ -5,11 +5,13 @@ the detail page then offers to evaluate again. Closing a project (portfolio entr
 the `/fechar-projeto` Claude Code skill through MCP, not here."""
 
 import logging
+from dataclasses import dataclass, replace
+from datetime import date, datetime
 from typing import Annotated
 from urllib.parse import urlencode
 from zlib import crc32
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from today.auth import require_session
@@ -68,6 +70,10 @@ def _evaluate(request: Request, project_id: int) -> None:
         evaluate_idea(state.conn, state.analyst, state.settings.projects_model, project_id, state.clock())
     except AnalystError as exc:
         log.warning("project %s evaluation failed: %s", project_id, exc)
+    except ValueError:
+        if repo.get_project(state.conn, project_id) is not None:
+            raise
+        log.info("project %s was deleted during its evaluation", project_id)
 
 
 @router.get("/projects")
@@ -103,8 +109,9 @@ def _render_about(request: Request, project: repo.Project, status_code: int = 20
 
 
 @router.get("/projects/{project_id}/about", response_class=HTMLResponse)
-def about_project(request: Request, project_id: int) -> HTMLResponse:
-    return _render_about(request, _found(request, project_id))
+def about_project(request: Request, project_id: int) -> Response:
+    project = repo.get_project(request.app.state.conn, project_id)
+    return _render_about(request, project) if project else RedirectResponse("/projects", status_code=303)
 
 
 @router.post("/projects/{project_id}/evaluate")
@@ -135,7 +142,42 @@ def delete_project(request: Request, project_id: int) -> Response:
 
 
 # --- board -----------------------------------------------------------------------------------------
-# `tag` in the query is the board's filter: every answer goes back to the board filtered as it was.
+# The filter lives in the query (`tag`, `from`, `to`): every answer goes back to the board filtered as it was.
+
+
+@dataclass(frozen=True)
+class BoardFilter:
+    """Cards with the tag that entered their current column between two days, both included."""
+
+    tag: str = ""
+    start: date | None = None
+    end: date | None = None
+
+    @property
+    def query(self) -> str:
+        fields = {"tag": self.tag, "from": self.start, "to": self.end}
+        given = {k: v for k, v in fields.items() if v}
+        return f"?{urlencode(given)}" if given else ""
+
+    def has_day(self, day: date) -> bool:
+        start, end = self.start, self.end or self.start  # only `from`: that one day
+        if start and end and start > end:
+            start, end = end, start
+        return (start is None or day >= start) and (end is None or day <= end)
+
+
+def _day(value: str) -> date | None:
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+def _filter(tag: str = "", start: Annotated[str, Query(alias="from")] = "", to: str = "") -> BoardFilter:
+    return BoardFilter(tag, _day(start), _day(to))
+
+
+Filter = Annotated[BoardFilter, Depends(_filter)]
 
 
 def _card(request: Request, project_id: int, card_id: int) -> cards.Card:
@@ -145,16 +187,26 @@ def _card(request: Request, project_id: int, card_id: int) -> cards.Card:
     return card
 
 
-def _board(project_id: int, tag: str) -> Response:
-    query = f"?{urlencode({'tag': tag})}" if tag else ""
-    return RedirectResponse(f"/projects/{project_id}{query}", status_code=303)
+def _board(project_id: int, shown: BoardFilter) -> Response:
+    return RedirectResponse(f"/projects/{project_id}{shown.query}", status_code=303)
 
 
-def _render_board(request: Request, project: repo.Project, tag: str, status_code: int = 200, **context):
-    conn = request.app.state.conn
+def _render_board(
+    request: Request, project: repo.Project, shown: BoardFilter, status_code: int = 200, **context
+) -> HTMLResponse:
+    conn, tz = request.app.state.conn, request.app.state.settings.tz
     tags = cards.list_tags(conn, project.id)
-    tag = tag if tag in tags else ""  # the last card with the tag may be gone
-    board = [c for c in cards.list_cards(conn, project.id) if not tag or tag in c.tags]
+    if shown.tag not in tags:  # the last card with the tag may be gone
+        shown = replace(shown, tag="")
+
+    def since(card: cards.Card) -> datetime:
+        return datetime.fromisoformat(card.stage_at).astimezone(tz)
+
+    board = [
+        c
+        for c in cards.list_cards(conn, project.id)
+        if shown.tag in ("", *c.tags) and shown.has_day(since(c).date())
+    ]
     return _render(
         request,
         "project_board.html",
@@ -162,26 +214,32 @@ def _render_board(request: Request, project: repo.Project, tag: str, status_code
         selected=project,
         columns=[(stage, [c for c in board if c.stage == stage]) for stage in cards.STAGES],
         tags=tags,
-        tag=tag,
-        query=f"?{urlencode({'tag': tag})}" if tag else "",
+        shown=shown,
+        query=shown.query,
+        query_with=lambda **changes: replace(shown, **changes).query,
+        since=since,
         tag_color=lambda t: crc32(t.encode()) % TAG_COLORS,
         **{"card": None, "card_draft": None, "add_error": None, "add_draft": {}, **context},
     )
 
 
 @router.get("/projects/{project_id}", response_class=HTMLResponse)
-def project_board(request: Request, project_id: int, tag: str = "") -> HTMLResponse:
-    return _render_board(request, _found(request, project_id), tag)
+def project_board(request: Request, project_id: int, shown: Filter) -> Response:
+    """A deleted project (Back, reload, old link) goes to the others: the installed app has no address bar."""
+    project = repo.get_project(request.app.state.conn, project_id)
+    return (
+        _render_board(request, project, shown) if project else RedirectResponse("/projects", status_code=303)
+    )
 
 
 @router.post("/projects/{project_id}/cards")
 def add_cards(
     request: Request,
     project_id: int,
+    shown: Filter,
     text: Annotated[str, Form()] = "",
     tags: Annotated[str, Form()] = "",
     stage: Annotated[str, Form()] = "backlog",
-    tag: str = "",
 ) -> Response:
     project = _found(request, project_id)
     _check_stage(stage)
@@ -190,8 +248,11 @@ def add_cards(
         cards.add_cards(request.app.state.conn, project_id, new, request.app.state.clock(), stage)
     except ValueError:
         draft = {"text": _clean(text), "tags": tags}
-        return _render_board(request, project, tag, 422, add_error=stage, add_draft=draft)
-    return _board(project_id, tag)
+        return _render_board(request, project, shown, 422, add_error=stage, add_draft=draft)
+    today = request.app.state.clock().astimezone(request.app.state.settings.tz).date()
+    if not shown.has_day(today):  # the new cards would not show up, as if they had not been saved
+        shown = replace(shown, start=None, end=None)
+    return _board(project_id, shown)
 
 
 def _check_stage(stage: str) -> None:
@@ -200,8 +261,10 @@ def _check_stage(stage: str) -> None:
 
 
 @router.get("/projects/{project_id}/cards/{card_id}", response_class=HTMLResponse)
-def show_card(request: Request, project_id: int, card_id: int, tag: str = "") -> HTMLResponse:
-    return _render_board(request, _found(request, project_id), tag, card=_card(request, project_id, card_id))
+def show_card(request: Request, project_id: int, card_id: int, shown: Filter) -> HTMLResponse:
+    return _render_board(
+        request, _found(request, project_id), shown, card=_card(request, project_id, card_id)
+    )
 
 
 @router.post("/projects/{project_id}/cards/{card_id}")
@@ -209,6 +272,7 @@ def edit_card(
     request: Request,
     project_id: int,
     card_id: int,
+    shown: Filter,
     title: Annotated[str, Form()] = "",
     description: Annotated[str, Form()] = "",
     tags: Annotated[str, Form()] = "",
@@ -216,7 +280,6 @@ def edit_card(
     was_description: Annotated[str, Form()] = "",
     was_tags: Annotated[str, Form()] = "",
     stage: Annotated[str | None, Form()] = None,
-    tag: str = "",
 ) -> Response:
     """Save the card; with `stage` (the column buttons) it also goes to the top of that column.
 
@@ -242,8 +305,8 @@ def edit_card(
         draft = {"title": title, "description": description, "tags": tags}
         if opened:
             draft |= {"was_title": was_title, "was_description": was_description, "was_tags": was_tags}
-        return _render_board(request, _found(request, project_id), tag, 422, card=card, card_draft=draft)
-    return _board(project_id, tag)
+        return _render_board(request, _found(request, project_id), shown, 422, card=card, card_draft=draft)
+    return _board(project_id, shown)
 
 
 @router.post("/projects/{project_id}/cards/{card_id}/move")
@@ -251,18 +314,18 @@ def move_card(
     request: Request,
     project_id: int,
     card_id: int,
+    shown: Filter,
     stage: Annotated[str, Form()] = "",
     after: Annotated[int, Form()] = 0,
-    tag: str = "",
 ) -> Response:
     """Drag and drop: right below the card `after`, or at the top with 0."""
     card = _card(request, project_id, card_id)
     _check_stage(stage)
     cards.update_card(request.app.state.conn, card.id, request.app.state.clock(), stage=stage, after=after)
-    return _board(project_id, tag)
+    return _board(project_id, shown)
 
 
 @router.post("/projects/{project_id}/cards/{card_id}/delete")
-def remove_card(request: Request, project_id: int, card_id: int, tag: str = "") -> Response:
+def remove_card(request: Request, project_id: int, card_id: int, shown: Filter) -> Response:
     cards.delete_card(request.app.state.conn, _card(request, project_id, card_id).id)
-    return _board(project_id, tag)
+    return _board(project_id, shown)

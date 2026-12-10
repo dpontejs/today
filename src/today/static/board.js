@@ -28,7 +28,8 @@
     kept = {
       // From the document, not the target: a form in the drawer also replaces the board.
       scrolls: [...document.querySelectorAll("[data-scroll]")].map((el) => [el.id, el.scrollLeft, el.scrollTop]),
-      drafts: [...target.querySelectorAll(FIELDS)]
+      // Dates not applied yet are worth keeping, but not worth a question when leaving.
+      drafts: [...target.querySelectorAll(`${FIELDS}, input[type=date]`)]
         .filter((field) => field.form !== source && isDirty(field))
         .map((field) => [field.id, field.value]),
       card: source.closest("[data-card]")?.dataset.card,
