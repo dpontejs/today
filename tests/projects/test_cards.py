@@ -401,7 +401,7 @@ def test_rebuilding_the_tables_keeps_projects_cards_and_tags(tmp_path, monkeypat
         return pr.list_projects(conn), cards.list_cards(conn, 1), cards.list_cards(conn, 2)
 
     before = everything()
-    assert database.migrate(conn) == ["014_ids_never_reused.sql"]
+    assert database.migrate(conn)[0] == "014_ids_never_reused.sql"
     assert everything() == before
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     pr.delete_project(conn, 2)  # the cascade still works, and only there

@@ -1,5 +1,5 @@
 """MCP server: items (list, create, edit, complete, reopen, delete), collected jobs and the profile they are
-analyzed against, projects with their boards, study tracks and notes (ADR 0005, features 07, 08, 10 to 12).
+analyzed against, projects with their boards, study tracks and notes (ADR 0005, features 07, 08, 10 to 13).
 
 The tool logic lives in plain functions over a connection (easy to test); `build_mcp` wraps them as MCP tools
 and `mount_mcp` serves them at `/mcp` behind a bearer token. Stateless HTTP with JSON responses: every call
@@ -32,7 +32,7 @@ from today.jobs.models import JobAnalysis
 from today.projects import cards as cards_repo
 from today.projects import repo as projects_repo
 from today.projects.gaps import GapStat, gap_stats
-from today.studies import notebook
+from today.studies import notebook, roadmap
 from today.studies import repo as studies_repo
 
 MAX_DESCRIPTION = 2000
@@ -151,6 +151,48 @@ class TrackDetail(TrackOut):
     open_items: list[ItemOut]
     latest_attempt: AttemptOut | None = None
     errors: ErrorCounts
+
+
+class StepDraft(BaseModel):
+    key: str = Field(description="Stable id, unique in the whole roadmap, e.g. 'fas-8'")
+    lane: Literal["eng", "ml"]
+    kind: Literal["reading", "course", "review", "deliverable"]
+    title: str = Field(min_length=1, max_length=roadmap.MAX_TITLE)
+    detail: str = Field(
+        default="",
+        max_length=roadmap.MAX_DETAIL,
+        description="Where to find it, or when a deliverable counts as done",
+    )
+
+
+class StageOut(BaseModel):
+    key: str
+    title: str
+    position: int
+    done: int
+    total: int
+
+
+class StepOut(BaseModel):
+    key: str
+    stage_key: str
+    lane: str
+    kind: str
+    title: str
+    detail: str
+    note_md: str
+    done_at: str | None
+
+
+class RoadmapOut(BaseModel):
+    stages: list[StageOut]
+    next_step: StepOut | None
+    steps: list[StepOut]
+
+
+class NoteFileOut(BaseModel):
+    path: str
+    content: str
 
 
 class Profile(BaseModel):
@@ -351,6 +393,61 @@ def get_track(conn: sqlite3.Connection, track_id: int, tz: ZoneInfo) -> dict:
         "latest_attempt": _attempt_out(attempts[-1]) if attempts else None,
         "errors": notebook.error_counts(conn, track_id),
     }
+
+
+def _step_out(step: roadmap.Step, tz: ZoneInfo) -> dict:
+    done_at = datetime.fromisoformat(step.done_at).astimezone(tz).isoformat() if step.done_at else None
+    return {**{f: getattr(step, f) for f in StepOut.model_fields}, "done_at": done_at}
+
+
+def _check_roadmap_stage(conn: sqlite3.Connection, stage: str | None) -> None:
+    if stage is not None and stage not in {g.key for g in roadmap.list_stages(conn)}:
+        raise ValueError(f"stage {stage} not found")
+
+
+def get_roadmap(conn: sqlite3.Connection, tz: ZoneInfo, stage: str | None = None) -> dict:
+    _check_roadmap_stage(conn, stage)
+    current = roadmap.next_step(conn)
+    shown = stage or (current.stage_key if current else None)
+    return {
+        "stages": [asdict(g) for g in roadmap.list_stages(conn)],
+        "next_step": _step_out(current, tz) if current else None,
+        "steps": [_step_out(s, tz) for s in roadmap.list_steps(conn, shown)] if shown else [],
+    }
+
+
+def save_stage(
+    conn: sqlite3.Connection,
+    now: datetime,
+    tz: ZoneInfo,
+    key: str,
+    title: str,
+    position: int,
+    steps: list[StepDraft],
+) -> dict:
+    roadmap.save_stage(conn, now, key, title, position, [roadmap.StepIn(**s.model_dump()) for s in steps])
+    return get_roadmap(conn, tz, key)
+
+
+def complete_step(
+    conn: sqlite3.Connection, now: datetime, tz: ZoneInfo, key: str, note: str, skip_note: bool
+) -> dict:
+    step = roadmap.complete(conn, now, key, note=note, skip_note=skip_note)
+    if step is None:
+        raise ValueError(f"step {key} not found")
+    return _step_out(step, tz)
+
+
+def reopen_step(conn: sqlite3.Connection, now: datetime, tz: ZoneInfo, key: str) -> dict:
+    step = roadmap.reopen(conn, now, key)
+    if step is None:
+        raise ValueError(f"step {key} not found")
+    return _step_out(step, tz)
+
+
+def export_notes(conn: sqlite3.Connection, stage: str | None = None) -> list[dict]:
+    _check_roadmap_stage(conn, stage)
+    return [asdict(f) for f in roadmap.export_notes(conn, stage)]
 
 
 def _attempt_out(attempt: notebook.Attempt) -> dict:
@@ -737,6 +834,10 @@ def build_mcp(app: FastAPI) -> MCPServer:
             "Free notes: list_notes, create_note, update_note, delete_note. get_gap_stats tells which "
             "gaps repeat in the jobs the user cares about; list_voice_samples/add_voice_sample hold "
             "texts the user approved, to write in their voice. "
+            "The study roadmap is one ordered list of steps without dates, in stages: get_roadmap gives "
+            "the next step; when the user says they finished something, complete_step with a note in "
+            "the user's own words (ask for it, never write it for them) or skip_note; save_stage edits "
+            "the plan; export_notes returns the notes as markdown files. "
             "Study tracks (courses, certifications, books): upsert_track/list_tracks/get_track; every study "
             "item belongs to a track, so pass track_id when creating items from a study plan. "
             "Study items never notify and only show in get_track and the Studies tab. Certification "
@@ -1016,6 +1117,52 @@ def build_mcp(app: FastAPI) -> MCPServer:
     )
     def add_voice_sample_tool(kind: str, body: str) -> VoiceSampleOut:
         return VoiceSampleOut(**guarded(add_voice_sample, state.conn, kind, body, state.clock()))
+
+    @server.tool(
+        name="get_roadmap",
+        description=(
+            "The study roadmap: every stage with its progress, the next step, and the steps of `stage` in "
+            "order (default: the stage of the next step). A done step with an empty note had it skipped."
+        ),
+    )
+    def get_roadmap_tool(stage: str | None = None) -> RoadmapOut:
+        return RoadmapOut(**guarded(get_roadmap, state.conn, tz(), stage))
+
+    @server.tool(
+        name="save_stage",
+        description=(
+            "Create or replace one stage of the roadmap. steps is the whole stage, in order. Running it "
+            "again changes nothing; progress and notes are never touched. A step sent in another stage "
+            "moves there. An untouched step left out is removed; one that is done or has a note is an "
+            "error and nothing is saved."
+        ),
+    )
+    def save_stage_tool(key: str, title: str, position: int, steps: list[StepDraft]) -> RoadmapOut:
+        return RoadmapOut(**guarded(save_stage, state.conn, state.clock(), tz(), key, title, position, steps))
+
+    @server.tool(
+        name="complete_step",
+        description=(
+            "Mark a roadmap step as done with the user's own note (markdown). Without a note, pass "
+            "skip_note=true. On a done step a new note replaces the old one and the date stays."
+        ),
+    )
+    def complete_step_tool(key: str, note: str = "", skip_note: bool = False) -> StepOut:
+        return StepOut(**guarded(complete_step, state.conn, state.clock(), tz(), key, note, skip_note))
+
+    @server.tool(name="reopen_step", description="Reopen a roadmap step. Its note stays.")
+    def reopen_step_tool(key: str) -> StepOut:
+        return StepOut(**guarded(reopen_step, state.conn, state.clock(), tz(), key))
+
+    @server.tool(
+        name="export_notes",
+        description=(
+            "The written notes of the roadmap, or of one stage, as markdown files {path, content}, to "
+            "save in the user's study repository."
+        ),
+    )
+    def export_notes_tool(stage: str | None = None) -> list[NoteFileOut]:
+        return [NoteFileOut(**f) for f in guarded(export_notes, state.conn, stage)]
 
     @server.tool(
         name="upsert_track",
