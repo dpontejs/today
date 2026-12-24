@@ -5,7 +5,7 @@
 <!-- Swap 422 validation answers too (htmx 2 only swaps 2xx by default), as notes.html does; "error" lets board.js
      undo a refused drag. No history cache: Back asks the server, so the board is never an old copy. -->
 <meta name="htmx-config" content='{"historyCacheSize":0,"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":false},{"code":"...","swap":false,"error":true}]}'>
-<script src="/static/htmx.min.js" defer></script>
+<script src="{{ asset('htmx.min.js') }}" defer></script>
 {% endblock %}
 {% block body %}
 <main class="board board-projects" hx-boost="true">

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ t("jobs_title") }} · today{% endblock %}
 {% block head %}
-<script src="/static/htmx.min.js" defer></script>
+<script src="{{ asset('htmx.min.js') }}" defer></script>
 {% endblock %}
 {% block body %}
 <main class="board board-wide" hx-boost="true">

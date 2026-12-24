@@ -1,8 +1,10 @@
 """Application factory. Run with: uvicorn --factory today.app:from_env"""
 
 import asyncio
+import hashlib
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 
 from fastapi import FastAPI, Request
@@ -23,6 +25,13 @@ from today.studies import routes as study_routes
 
 PACKAGE_DIR = Path(__file__).parent
 STATIC_DIR = PACKAGE_DIR / "static"
+
+
+@cache
+def asset_url(name: str) -> str:
+    """The address of a style or script, new whenever its content changes. Otherwise browsers keep the old
+    file for as long as they see fit, and a deploy shows new HTML with old CSS."""
+    return f"/static/{name}?v={hashlib.sha256((STATIC_DIR / name).read_bytes()).hexdigest()[:12]}"
 
 
 def create_app(settings: Settings) -> FastAPI:
@@ -62,6 +71,7 @@ def create_app(settings: Settings) -> FastAPI:
     templates.env.filters["http_url"] = lambda url: (
         url if str(url).lower().startswith(("https://", "http://")) else None
     )
+    templates.env.globals["asset"] = asset_url
     templates.env.filters["local_time"] = lambda dt: dt.astimezone(settings.tz).strftime("%H:%M")
     app.state.templates = templates
     app.state.login_limiter = auth.LoginLimiter()

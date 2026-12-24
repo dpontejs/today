@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t("studies_title") }} · today{% endblock %}
-{% block head %}<script src="/static/roadmap.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ asset('roadmap.js') }}" defer></script>{% endblock %}
 
 {% macro bar(g) %}<span class="study-bar" role="img" aria-label="{{ g.done }}/{{ g.total }}"><span style="width: {{ (100 * g.done / g.total) | round | int }}%"></span></span><span class="study-count">{{ g.done }}/{{ g.total }}</span>{% endmacro %}
 
