@@ -141,6 +141,11 @@ def test_mcp_lists_tools(client: TestClient):
     assert response.status_code == 200
     names = {tool["name"] for tool in response.json()["result"]["tools"]}
     assert names == {
+        "get_roadmap",
+        "save_stage",
+        "complete_step",
+        "reopen_step",
+        "export_notes",
         "list_items",
         "create_items",
         "complete_item",
@@ -516,6 +521,41 @@ def test_mcp_upsert_and_get_track(client: TestClient):
     assert len(call("list_tracks", {"status": "all"})["result"]) == 1
     error = rpc(client, "tools/call", {"name": "get_track", "arguments": {"id": 999}}).json()["result"]
     assert error["isError"] is True
+
+
+def test_roadmap_tools_over_mcp(client: TestClient):
+    def raw(name: str, arguments: dict) -> dict:
+        return rpc(client, "tools/call", {"name": name, "arguments": arguments}).json()["result"]
+
+    def call(name: str, arguments: dict):
+        result = raw(name, arguments)
+        assert not result.get("isError"), result
+        return result["structuredContent"]
+
+    assert call("get_roadmap", {}) == {"stages": [], "next_step": None, "steps": []}
+    steps = [
+        {"key": "esm-5", "lane": "eng", "kind": "reading", "title": "ESM 5"},
+        {"key": "ger-1", "lane": "ml", "kind": "reading", "title": "GER 1", "detail": "Part I"},
+    ]
+    saved = call("save_stage", {"key": "E1", "title": "Principles", "position": 1, "steps": steps})
+    assert saved["next_step"]["key"] == "esm-5"
+
+    assert raw("complete_step", {"key": "esm-5"})["isError"] is True
+    done = call("complete_step", {"key": "esm-5", "note": "cohesion"})
+    assert done["done_at"] == NOW.astimezone(TZ).isoformat()
+    after = call("get_roadmap", {"stage": "E1"})
+    assert after["next_step"]["key"] == "ger-1"
+    assert (after["stages"][0]["done"], after["stages"][0]["total"]) == (1, 2)
+    assert [f["path"] for f in call("export_notes", {})["result"]] == ["notas/E1/esm-5.md"]
+    assert call("reopen_step", {"key": "esm-5"})["note_md"] == "cohesion"
+
+    for name, arguments in [
+        ("complete_step", {"key": "nope", "note": "x"}),
+        ("reopen_step", {"key": "nope"}),
+        ("get_roadmap", {"stage": "E9"}),
+        ("export_notes", {"stage": "E9"}),
+    ]:
+        assert raw(name, arguments)["isError"] is True
 
 
 def test_mcp_list_jobs_shows_when_a_job_closed(conn: sqlite3.Connection):
