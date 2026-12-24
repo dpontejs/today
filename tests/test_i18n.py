@@ -128,6 +128,7 @@ def test_lang_switch_ignores_foreign_referer(app):
     [
         ("/items", "/"),
         ("/studies/7/attempts", "/studies/7"),
+        ("/studies/steps/esm-5/done", "/studies"),
         ("/projects/3/cards", "/projects/3"),
         ("/projects/3/cards/9/move", "/projects/3/cards/9"),
         ("/jobs?view=applied", "/jobs?view=applied"),

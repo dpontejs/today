@@ -14,6 +14,11 @@
 - **Imports never destroy work.** Progress and notes are outside what an import can write. Leaving out a step
   that has either is an error, and the transaction saves nothing.
 
+- **Plain forms are enough here.** Completing a step changes the whole page (next step, progress, done today),
+  so a normal POST and redirect is less code than swapping four fragments, and it works without JavaScript.
+- **Do not lose what someone typed.** A refused note comes back in the page. A note in progress is kept in
+  `localStorage`, because a phone closes the app while the book is open. The server copy always wins.
+
 ## How to use it (MCP)
 
 1. `save_stage(key="E1", title="…", position=1, steps=[{key, lane, kind, title, detail}, …])`, once per stage.

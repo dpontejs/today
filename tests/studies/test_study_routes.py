@@ -103,7 +103,7 @@ def test_detail_shows_progress_and_domains(client: TestClient):
 
 def test_list_shows_dash_without_items(client: TestClient):
     make_track(client)
-    assert "—" in client.get("/studies").text
+    assert "—" in client.get("/studies/tracks").text
 
 
 def test_past_target_date_renders(client: TestClient):
@@ -111,3 +111,11 @@ def test_past_target_date_renders(client: TestClient):
     r = client.get(f"/studies/{t.id}")
     assert r.status_code == 200
     assert "ENCERRADA" in r.text
+
+
+def test_dropped_tracks_are_folded_apart(client: TestClient):
+    make_track(client, key="LIVE", name="Live track")
+    make_track(client, key="OLD", name="Old track", status="dropped")
+    main_list, rest = client.get("/studies/tracks").text.split('id="study-tracks"')[1].split("</ol>", 1)
+    assert "Live track" in main_list and "Old track" not in main_list
+    assert "ABANDONADAS (1)" in rest and "Old track" in rest

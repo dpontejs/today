@@ -1,7 +1,28 @@
 {% extends "_split.html" %}
 {% macro bar(p) %}{% if p %}{% set pct = (100 * p[0] / p[1]) | round | int %}<span class="study-bar" role="img" aria-label="{{ p[0] }}/{{ p[1] }}"><span style="width: {{ pct }}%"></span></span><span class="study-count">{{ p[0] }}/{{ p[1] }}</span>{% else %}<span class="study-count">—</span>{% endif %}{% endmacro %}
 {% macro when(n) %}{% if n is none %}{% elif n < 0 %}{{ t("study_closed") }}{% elif n == 0 %}{{ t("study_today") }}{% else %}{{ t("study_days_left", n=n) }}{% endif %}{% endmacro %}
+{% macro track_row(s) %}
+  {% set is_selected = selected and selected.id == s.id %}
+  <li class="row job-row{% if is_selected %} is-selected{% endif %}">
+    <span class="time job-score study-key">{{ s.key }}</span>
+    <a class="title job-link" href="/studies/{{ s.id }}"{% if is_selected %} aria-current="true"{% endif %}><span class="job-company">{{ s.name }}</span><span class="study-progress">{{ bar(progress[s.id]) }}{% if days_left[s.id] is not none %}<span class="status study-days">{{ when(days_left[s.id]) }}</span>{% endif %}</span></a>
+    <span class="job-pills"><span class="pill pill-quiet">{{ t("study_status_" ~ s.status) }}</span></span>
+  </li>
+{% endmacro %}
 {% block list %}
+{% set dropped = tracks | selectattr("status", "equalto", "dropped") | list %}
+<ol class="rows jobs" id="study-tracks">
+  {% for s in tracks if s.status != "dropped" %}{{ track_row(s) }}{% endfor %}
+</ol>
+{% if not tracks %}<p class="empty">{{ t("studies_empty") }}</p>{% endif %}
+{% if dropped %}
+<details class="study-form"{% if selected and selected.status == "dropped" %} open{% endif %}>
+  <summary class="link-button">{{ t("tracks_dropped", n=dropped | length) }}</summary>
+  <ol class="rows jobs">{% for s in dropped %}{{ track_row(s) }}{% endfor %}</ol>
+</details>
+{% endif %}
+<details class="study-form"{% if error %} open{% endif %}>
+  <summary class="link-button">{{ t("tracks_new") }}</summary>
 <form class="note-new project-new" method="post" action="/studies" novalidate hx-disabled-elt="find button">
   <label for="study-name" class="visually-hidden">{{ t("study_name") }}</label>
   <input id="study-name" name="name" type="text" maxlength="120" placeholder="{{ t('study_name') }}" value="{{ draft.name or '' }}">
@@ -18,17 +39,7 @@
   {% if error %}<p class="error" role="alert">{{ t(error) }}</p>{% endif %}
   <button type="submit" class="btn-accent">{{ t("study_create") }}</button>
 </form>
-<ol class="rows jobs" id="study-tracks">
-  {% for s in tracks %}
-  {% set is_selected = selected and selected.id == s.id %}
-  <li class="row job-row{% if is_selected %} is-selected{% endif %}">
-    <span class="time job-score study-key">{{ s.key }}</span>
-    <a class="title job-link" href="/studies/{{ s.id }}"{% if is_selected %} aria-current="true"{% endif %}><span class="job-company">{{ s.name }}</span><span class="study-progress">{{ bar(progress[s.id]) }}{% if days_left[s.id] is not none %}<span class="status study-days">{{ when(days_left[s.id]) }}</span>{% endif %}</span></a>
-    <span class="job-pills"><span class="pill pill-quiet">{{ t("study_status_" ~ s.status) }}</span></span>
-  </li>
-  {% endfor %}
-</ol>
-{% if not tracks %}<p class="empty">{{ t("studies_empty") }}</p>{% endif %}
+</details>
 {% endblock %}
 {% block detail %}
 {% if selected %}{% set s = selected %}
