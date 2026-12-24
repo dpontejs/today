@@ -482,7 +482,7 @@ def test_going_to_today_from_a_boosted_page_loads_its_scripts(server, page: Page
     page.click(".nav-area[href='/']")
     page.wait_for_url(base + "/")
     page.locator(".date-numeral").wait_for()
-    assert page.locator("head script[src='/static/capture.js']").count() == 1
+    assert page.locator("head script[src^='/static/capture.js']").count() == 1
 
 
 @pytest.mark.parametrize("width", [320, 390, 700])

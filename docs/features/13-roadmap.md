@@ -1,7 +1,7 @@
 # 13 · Roadmap: one ordered list of steps, no dates, each closed with a written note
 
 - **Date:** 2026-12-24
-- **Status:** R1 in review (PR #34) · R2 in review
+- **Status:** delivered (R1 PR #34 · R2 PR #35 · R3 lives outside this repo: `career-roadmap` protocol and the `revisar-estudos` skill)
 - **ADRs:** —
 - **Slices:** R1 model + MCP · R2 the "Now" screen · R3 cleanup, protocol and interview review (one PR each)
 
