@@ -1,7 +1,7 @@
 # 13 · Roadmap: one ordered list of steps, no dates, each closed with a written note
 
 - **Date:** 2026-12-24
-- **Status:** approved · R1 in review
+- **Status:** R1 in review (PR #34) · R2 in review
 - **ADRs:** —
 - **Slices:** R1 model + MCP · R2 the "Now" screen · R3 cleanup, protocol and interview review (one PR each)
 
@@ -44,9 +44,10 @@ Daily goals, streaks, time estimates, study notifications, spaced repetition. Tr
 ## Contracts — R2
 
 - `/studies` opens on the roadmap: "Now" (next step and its note field), the current stage as one list, the
-  following stages collapsed, finished stages with their notes, and what was done today.
-- `POST /studies/steps/{key}/done` (`note`, `skip_note`), `POST /studies/steps/{key}/reopen`. Tracks move to
-  `/studies/tracks`.
+  following stages collapsed, finished stages with their notes, and what was done today. Plain forms, no htmx.
+- What is being typed in a note is kept in `localStorage` until the server has it.
+- `POST /studies/steps/{key}/done` (`note`, `skip_note`), `POST /studies/steps/{key}/reopen`. The list of
+  tracks moves to `/studies/tracks`, with the form and the dropped ones folded.
 
 ## Acceptance criteria (as tests)
 
@@ -56,6 +57,9 @@ Daily goals, streaks, time estimates, study notifications, spaced repetition. Tr
 - [ ] `test_complete_needs_a_note_or_an_explicit_skip`; `test_note_can_be_written_after_a_skip`
 - [ ] `test_reopen_keeps_the_note`; `test_export_has_one_file_per_note`
 - [ ] `test_roadmap_tools_over_mcp`
+- [ ] R2 `test_now_shows_the_next_step_without_dates`; `test_empty_note_is_422_and_skip_is_explicit`;
+  `test_refused_note_keeps_the_text`; `test_done_today_uses_the_local_day`; `test_reopen_from_the_page_keeps_the_note`
+- [ ] R2 browser: `test_step_note_survives_closing_the_app_until_it_is_saved`; no sideways overflow
 
 ## End-to-end check
 

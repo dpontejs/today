@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ t("studies_title") }} · today{% endblock %}
+{% block title %}{{ t("tracks_title") }} · today{% endblock %}
 {% block head %}
 <!-- Swap 422 validation answers too (htmx 2 only swaps 2xx by default), as _projects_base.html does. -->
 <meta name="htmx-config" content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"422","swap":true,"error":false},{"code":"...","swap":false}]}'>
@@ -9,7 +9,8 @@
 <main class="board board-wide" hx-boost="true">
   {% include "_nav.html" %}
   <header class="notes-header">
-    <h1 class="notes-title">{{ t("studies_title") }}</h1>
+    <a class="link-button" href="/studies" hx-boost="false">{{ t("roadmap_back") }}</a>
+    <h1 class="notes-title">{{ t("tracks_title") }}</h1>
     <p class="eyebrow">{{ t("studies_hint") }}</p>
   </header>
   {% include "_studies_split.html" %}

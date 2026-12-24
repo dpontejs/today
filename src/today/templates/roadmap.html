@@ -1,0 +1,102 @@
+{% extends "base.html" %}
+{% block title %}{{ t("studies_title") }} · today{% endblock %}
+{% block head %}<script src="/static/roadmap.js" defer></script>{% endblock %}
+
+{% macro bar(g) %}<span class="study-bar" role="img" aria-label="{{ g.done }}/{{ g.total }}"><span style="width: {{ (100 * g.done / g.total) | round | int }}%"></span></span><span class="study-count">{{ g.done }}/{{ g.total }}</span>{% endmacro %}
+
+{% macro labels(s) %}<span class="step-meta">
+  {% if s.done_at and not s.note_md %}<span class="pill pill-quiet">{{ t("step_no_note") }}</span>{% endif %}
+  <span class="pill pill-quiet">{{ t("step_lane_" ~ s.lane) }}</span>
+  <span class="pill pill-quiet">{{ t("step_kind_" ~ s.kind) }}</span>
+</span>{% endmacro %}
+
+{% macro form(s) %}{% set failed = error_key == s.key %}
+<form class="step-form" method="post" action="/studies/steps/{{ s.key }}/done">
+  <label for="note-{{ s.key }}">{{ t("step_prompt_" ~ s.kind) }}</label>
+  <textarea id="note-{{ s.key }}" name="note" rows="6" maxlength="{{ max_note }}" data-saved="{{ 'yes' if s.note_md else '' }}"{% if failed %} aria-invalid="true" aria-describedby="error-{{ s.key }}"{% endif %}>
+{{ draft if failed else s.note_md }}</textarea>
+  {% if failed %}<p class="error" id="error-{{ s.key }}" role="alert">{{ t(error) }}</p>{% endif %}
+  <div class="step-actions">
+    <button class="btn-accent">{{ t("step_save_note") if s.done_at else t("step_complete") }}</button>
+    {% if not s.done_at and not s.note_md %}<button class="btn-quiet" name="skip_note" value="1">{{ t("step_skip") }}</button>{% endif %}
+  </div>
+</form>{% endmacro %}
+
+{% macro step_row(s) %}
+<li class="step{% if s.done_at %} is-done{% endif %}" id="step-{{ s.key }}">
+  {% if now and now.key == s.key %}
+  <a class="step-row" href="#now"><span class="step-place">{{ s.position }}</span><span class="title">{{ s.title }}</span><span class="step-meta"><span class="pill pill-next">{{ t("step_next") }}</span></span></a>
+  {% else %}
+  <details{% if error_key == s.key %} open{% endif %}>
+    <summary><span class="step-place">{{ s.position }}</span><span class="title">{{ s.title }}</span>{{ labels(s) }}</summary>
+    <div class="step-body">
+      {% if s.detail %}<p class="step-detail">{{ s.detail | urlize(target="_blank") }}</p>{% endif %}
+      {{ form(s) }}
+      {% if s.done_at %}<form method="post" action="/studies/steps/{{ s.key }}/reopen"><button class="link-button">{{ t("step_reopen") }}</button></form>{% endif %}
+    </div>
+  </details>
+  {% endif %}
+</li>
+{% endmacro %}
+
+{% macro group(label, items) %}{% if items %}
+<section>
+  <h2 class="section-head"><span>{{ t(label) }}</span><span>{{ items | length }}</span></h2>
+  {% for g, steps in items %}
+  <details class="stage"{% if error_key in steps | map(attribute="key") %} open{% endif %}>
+    <summary><span class="study-key">{{ g.key }}</span><span class="title">{{ g.title }}</span><span class="study-count">{{ g.done }}/{{ g.total }}</span></summary>
+    <ol class="rows">{% for s in steps %}{{ step_row(s) }}{% endfor %}</ol>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}{% endmacro %}
+
+{% block body %}
+<main class="board board-roadmap">
+  {% include "_nav.html" %}
+  <header class="notes-header">
+    <h1 class="notes-title">{{ t("studies_title") }}</h1>
+    <p class="eyebrow">{{ t("roadmap_hint") }}</p>
+  </header>
+  {% if not stages %}<p class="empty">{{ t("roadmap_empty") }}</p>{% else %}
+  {% set ns = namespace(current=[], past=[], later=[]) %}
+  {% for g, steps in stages %}
+    {% if now and g.key == now.stage_key %}{% set ns.current = ns.current + [(g, steps)] %}
+    {% elif g.done == g.total %}{% set ns.past = ns.past + [(g, steps)] %}
+    {% else %}{% set ns.later = ns.later + [(g, steps)] %}{% endif %}
+  {% endfor %}
+  <div class="roadmap">
+    <div>
+      <section class="now" id="now" aria-labelledby="now-title">
+        {% if now %}
+        <p class="eyebrow">{{ t("roadmap_now") }} · {{ now.stage_key }} · {{ now.position }}/{{ ns.current[0][0].total }}</p>
+        <h2 class="now-title" id="now-title">{{ now.title }}</h2>
+        {{ labels(now) }}
+        {% if now.detail %}<p class="step-detail">{{ now.detail | urlize(target="_blank") }}</p>{% endif %}
+        {{ form(now) }}
+        {% else %}<h2 class="now-title" id="now-title">{{ t("roadmap_finished") }}</h2>{% endif %}
+      </section>
+      {% if done_today %}
+      <section id="done-today">
+        <h2 class="section-head"><span>{{ t("roadmap_done_today") }}</span><span>{{ done_today | length }}</span></h2>
+        <ul class="rows">{% for s in done_today %}<li class="step"><a class="step-row" href="#step-{{ s.key }}"><span class="study-key">{{ s.stage_key }}</span><span class="title">{{ s.title }}</span></a></li>{% endfor %}</ul>
+      </section>
+      {% endif %}
+    </div>
+    <div>
+      {% for g, steps in ns.current %}
+      <section>
+        <h2 class="section-head"><span>{{ t("roadmap_current") }}</span><span>{{ g.key }}</span></h2>
+        <h3 class="stage-title">{{ g.title }}</h3>
+        <p class="study-progress study-progress-big">{{ bar(g) }}</p>
+        <ol class="rows">{% for s in steps %}{{ step_row(s) }}{% endfor %}</ol>
+      </section>
+      {% endfor %}
+      {{ group("roadmap_later", ns.later) }}
+      {{ group("roadmap_past", ns.past) }}
+    </div>
+  </div>
+  {% endif %}
+  <p><a class="link-button" href="/studies/tracks">{{ t("roadmap_tracks") }} →</a></p>
+</main>
+{% endblock %}

@@ -1,10 +1,12 @@
-"""Studies tab (feature 11): tracks (course, certification, book) with progress, domains and their items.
+"""Studies tab. `/studies` is the roadmap (feature 13): the next step, the current stage and the notes.
+`/studies/tracks` and `/studies/{id}` are the tracks (feature 11): course, certification or book, with
+progress, domains and their items.
 
 Items are assigned to tracks through MCP (`create_items`/`update_item` with `track_id`); this page creates
 tracks, moves them between statuses and is the only one where study items show up and are completed.
 Tracks are never deleted: `dropped` puts them at the end."""
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -13,7 +15,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from today.auth import require_session
 from today.items.today import row_kind
 from today.studies import notebook as nb
-from today.studies import repo
+from today.studies import repo, roadmap
 
 router = APIRouter(dependencies=[Depends(require_session)])
 
@@ -51,7 +53,7 @@ def _render(
             "selected": selected,
             "detail": detail,
             "kinds": repo.KINDS,
-            "list_url": "/studies",
+            "list_url": "/studies/tracks",
             "error": None,
             "draft": {},
             "attempt_error": None,
@@ -75,8 +77,69 @@ def _found(request: Request, track_id: int) -> repo.Track:
     return track
 
 
+def _roadmap(request: Request, status_code: int = 200, **context) -> HTMLResponse:
+    conn = request.app.state.conn
+    now, tz = request.app.state.clock(), request.app.state.settings.tz
+    steps = roadmap.list_steps(conn)
+    current = roadmap.next_step(conn)
+    by_stage = [(g, [s for s in steps if s.stage_key == g.key]) for g in roadmap.list_stages(conn)]
+    today = now.astimezone(tz).date()
+    return request.app.state.templates.TemplateResponse(
+        request,
+        "roadmap.html",
+        {
+            "now": current,
+            "stages": [(g, rows) for g, rows in by_stage if rows],
+            "done_today": [
+                s
+                for s in steps
+                if s.done_at and datetime.fromisoformat(s.done_at).astimezone(tz).date() == today
+            ],
+            "max_note": roadmap.MAX_NOTE,
+            "error": None,
+            "error_key": None,
+            "draft": "",
+            **context,
+        },
+        status_code=status_code,
+    )
+
+
 @router.get("/studies", response_class=HTMLResponse)
-def studies_page(request: Request) -> HTMLResponse:
+def roadmap_page(request: Request) -> HTMLResponse:
+    return _roadmap(request)
+
+
+@router.post("/studies/steps/{key}/done")
+def complete_step(
+    request: Request,
+    key: str,
+    note: Annotated[str, Form()] = "",
+    skip_note: Annotated[str, Form()] = "",
+) -> Response:
+    conn = request.app.state.conn
+    current = roadmap.next_step(conn)
+    if roadmap.get_step(conn, key) is None:
+        raise HTTPException(status_code=404)
+    try:
+        roadmap.complete(conn, request.app.state.clock(), key, note=note, skip_note=skip_note == "1")
+    except ValueError:
+        error = "step_note_long" if note.strip() else "step_note_required"
+        return _roadmap(request, 422, error=error, error_key=key, draft=note)
+    # Finishing the next step goes on to the following one; any other step goes back to its row.
+    is_next = current is not None and current.key == key
+    return RedirectResponse("/studies" if is_next else f"/studies#step-{key}", status_code=303)
+
+
+@router.post("/studies/steps/{key}/reopen")
+def reopen_step(request: Request, key: str) -> Response:
+    if roadmap.reopen(request.app.state.conn, request.app.state.clock(), key) is None:
+        raise HTTPException(status_code=404)
+    return RedirectResponse("/studies", status_code=303)
+
+
+@router.get("/studies/tracks", response_class=HTMLResponse)
+def tracks_page(request: Request) -> HTMLResponse:
     return _render(request)
 
 
@@ -118,7 +181,8 @@ def create_track(
     return RedirectResponse(f"/studies/{track.id}", status_code=303)
 
 
-@router.get("/studies/{track_id}", response_class=HTMLResponse)
+# `:int`: otherwise the language switch on a refused step form takes "/studies/steps" for a track.
+@router.get("/studies/{track_id:int}", response_class=HTMLResponse)
 def study_detail(request: Request, track_id: int, pending: str = "") -> HTMLResponse:
     return _render(request, selected=_found(request, track_id), pending=pending == "1")
 

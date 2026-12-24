@@ -23,6 +23,7 @@ from today.projects import cards
 from today.projects import repo as projects_repo
 from today.studies import notebook as nb
 from today.studies import repo as sr
+from today.studies import roadmap
 
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 PHONE = (390, 844)
@@ -62,6 +63,12 @@ def _seed(conn) -> dict:
     )
     for task in ("1.1", "1.2", "4.2"):
         nb.add_error(conn, NOW, track_id=cert.id, origin="Diagnostic", task=task, rule=LONG, scenario=LONG)
+    for n in (1, 2):
+        steps = [
+            roadmap.StepIn(f"s{n}-{i}", "eng" if i % 2 else "ml", "deliverable", f"Step {i}: {LONG}", LONG)
+            for i in range(6)
+        ]
+        roadmap.save_stage(conn, NOW, f"E{n}", LONG, n, steps)
     project = projects_repo.create_project(conn, "some-project", LONG * 3, NOW)
     board = projects_repo.create_project(conn, "Project with only a board", "", NOW)
     for stage, n in (("backlog", 12), ("doing", 3), ("done", 2)):
@@ -128,6 +135,7 @@ def _paths(ids: dict) -> list[str]:
         f"/projects/{ids['board']}?tag=api",
         f"/projects/{ids['board']}/cards/1",
         "/studies",
+        "/studies/tracks",
         f"/studies/{ids['track']}",
     ]
 
@@ -530,3 +538,27 @@ def test_dates_not_applied_yet_survive_a_drag(page: Page, board):
     assert page.input_value("#date-from") == "2026-11-29" and page.locator("#date-from").is_visible()
     page.click(".board-dates button")  # and filtering does not ask about discarding the dates
     page.wait_for_url("**from=2026-11-29**")
+
+
+def test_step_note_survives_closing_the_app_until_it_is_saved(server, page: Page):
+    base, _ = server
+    _open(page, base + "/studies", PHONE)
+    page.fill("#now textarea", "half a thought")
+    _open(page, base + "/notes", PHONE)
+    _open(page, base + "/studies", PHONE)
+    assert page.input_value("#now textarea") == "half a thought"
+
+    page.click("#now .btn-accent")
+    page.locator("#now-title", has_text="Step 1").wait_for()
+    assert page.input_value("#now textarea") == ""
+    assert page.evaluate("() => Object.keys(localStorage).filter(k => k.startsWith('draft:'))") == []
+
+
+def test_link_to_a_finished_step_can_open_its_note(server, page: Page):
+    base, ids = server
+    roadmap.complete(ids["conn"], NOW, "s2-3", note="written before")
+    _open(page, base + "/studies", DESKTOPS[0])
+    page.locator("#done-today a", has_text="Step 3").click()
+    page.locator("#step-s2-3 summary").click()
+    assert page.locator("#step-s2-3 textarea").is_visible()
+    assert page.input_value("#step-s2-3 textarea") == "written before"

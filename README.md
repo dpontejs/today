@@ -36,7 +36,7 @@ SQLite on a Docker volume                          (ADR 0002)
 10. Projects: idea evaluated against my profile and the gaps that repeat in the jobs I want; closed by the `/fechar-projeto` skill — [docs/features/10-projects.md](docs/features/10-projects.md), [guide](docs/guide/11-projects.md)
 11. Studies: courses, certifications and books as tracks that own their items, with progress (S1), plus practice-exam scores per domain and an error notebook for certifications (S2) — [docs/features/11-studies.md](docs/features/11-studies.md), [guide](docs/guide/12-studies.md)
 12. Compartments: studies leave the routine (C1), a board per project, with tabs and tags (C2, C4), navigation by area (C3) — [docs/features/12-compartments.md](docs/features/12-compartments.md)
-13. Roadmap: one ordered list of study steps without dates, each closed with a written note (R1 model + MCP) — [docs/features/13-roadmap.md](docs/features/13-roadmap.md), [guide](docs/guide/13-roadmap.md)
+13. Roadmap: one ordered list of study steps without dates, each closed with a written note (R1 model + MCP, R2 screen) — [docs/features/13-roadmap.md](docs/features/13-roadmap.md), [guide](docs/guide/13-roadmap.md)
 
 ROADMAP import from the desktop is done through Claude + MCP (slice 2).
 
