@@ -38,8 +38,54 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+[tool.mypy]
+strict = true
+files = ["src"]
+
+# Not fully typed yet. This list only shrinks.
+[[tool.mypy.overrides]]
+module = [
+    "today.app",
+    "today.auth",
+    "today.calendar_view",
+    "today.capture",
+    "today.config",
+    "today.db",
+    "today.i18n",
+    "today.items.repo",
+    "today.items.routes",
+    "today.items.today",
+    "today.jobs.__main__",
+    "today.jobs.analysis_repo",
+    "today.jobs.loop",
+    "today.jobs.models",
+    "today.jobs.routes",
+    "today.jobs.sources.ashby",
+    "today.jobs.sources.eightfold",
+    "today.jobs.sources.greenhouse",
+    "today.jobs.sources.gupy",
+    "today.jobs.sources.himalayas",
+    "today.jobs.sources.linkedin",
+    "today.jobs.sources.oracle",
+    "today.jobs.sources.remotar",
+    "today.llm.analyst",
+    "today.mcp_server",
+    "today.nav",
+    "today.notes",
+    "today.notify",
+    "today.projects.cards",
+    "today.projects.repo",
+    "today.projects.routes",
+    "today.push_routes",
+    "today.studies.notebook",
+    "today.studies.repo",
+    "today.studies.routes",
+]
+ignore_errors = true
+
 [dependency-groups]
 dev = [
+    "mypy>=2.5.0",
     "playwright>=1.65.2",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
