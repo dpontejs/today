@@ -5,17 +5,17 @@ description = "A personal PWA for the day's reminders and to-dos."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "anthropic>=0.70",
+    "anthropic>=2.25.0",
     "argon2-cffi>=25.1.0",
-    "fastapi>=0.162.4",
-    "google-genai>=1,<3",
-    "httpx>=0.28.1",
+    "fastapi>=0.168.5",
+    "google-genai>=3.12.0,<4",
+    "httpx>=0.29.0",
     "itsdangerous>=2.2.0",
     "jinja2>=3.1.6",
-    "mcp>=2.3,<3",
-    "python-multipart>=0.0.33",
+    "mcp>=2.4.1,<3",
+    "python-multipart>=0.0.37",
     "pywebpush>=2.5,<3",
-    "uvicorn[standard]>=0.54.0",
+    "uvicorn[standard]>=0.58.0",
 ]
 
 [build-system]
@@ -86,9 +86,9 @@ ignore_errors = true
 [dependency-groups]
 dev = [
     "mypy>=2.5.0",
-    "playwright>=1.65.2",
+    "playwright>=1.66.1",
     "pytest>=9.2.0",
-    "ruff>=0.17.4",
+    "ruff>=0.17.8",
 ]
 
 [tool.ruff.lint.isort]
