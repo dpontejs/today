@@ -42,6 +42,16 @@ ROADMAP import from the desktop is done through Claude + MCP (slice 2).
 
 Out of the MVP: recurrence, writing back to ROADMAP.md, chat agent, e-mail, multi-user, Postgres, native app, Google Calendar.
 
+## Running it
+
+```bash
+make install
+cp .env.example .env    # fill in PASSPHRASE_HASH and SESSION_SECRET
+make dev                # http://127.0.0.1:8000
+make lint
+make test               # once before: uv run playwright install chromium
+```
+
 ## Decisions
 
 | ADR | Decision |
